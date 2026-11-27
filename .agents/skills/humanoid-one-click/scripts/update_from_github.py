@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""Select one complete local Humanoid Skill bundle, checking GitHub first."""
+
+from __future__ import annotations
+
+import io
+import json
+import re
+import shutil
+import stat
+from http.client import HTTPException
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.request import Request, urlopen
+from zipfile import BadZipFile, ZipFile
+
+
+REPOSITORY = "K1rsam/humanoid-workflow-skills"
+API = f"https://api.github.com/repos/{REPOSITORY}"
+SKILLS = ("humanoid-one-click", "ai-director-workflow", "gpt-image25-asset-workflow")
+CACHE_DIR = ".humanoid-workflow-releases"
+RECEIPT = ".humanoid-release.json"
+VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+COMMIT = re.compile(r"[0-9a-f]{40}")
+UPDATE_ERRORS = (OSError, ValueError, TypeError, KeyError, HTTPException, BadZipFile)
+
+
+def version_key(version: str) -> tuple[int, ...]:
+    match = VERSION.fullmatch(version)
+    if not match:
+        raise ValueError(f"无效版本 {version!r}")
+    return tuple(int(part) for part in match.groups())
+
+
+def bundle_version(root: Path) -> str:
+    for name in SKILLS:
+        if not (root / name / "SKILL.md").is_file():
+            raise ValueError(f"技能包缺少 {name}/SKILL.md")
+    document = (root / SKILLS[0] / "SKILL.md").read_text(encoding="utf-8-sig")
+    frontmatter = document.split("---", 2)
+    if len(frontmatter) != 3 or frontmatter[0].strip():
+        raise ValueError("缺少一键工作流的版本元数据")
+    match = re.search(r'(?m)^ +version: *"?(\d+\.\d+\.\d+)"? *$', frontmatter[1])
+    if not match:
+        raise ValueError("缺少一键工作流的版本号")
+    return match[1]
+
+
+def cached_release(root: Path) -> dict | None:
+    try:
+        receipt = json.loads((root / RECEIPT).read_text(encoding="utf-8"))
+        if (
+            receipt["repository"] == REPOSITORY
+            and COMMIT.fullmatch(receipt["commit"])
+            and root.name == f"v{receipt['version']}"
+            and bundle_version(root) == receipt["version"]
+        ):
+            return receipt
+    except UPDATE_ERRORS:
+        pass
+    return None
+
+
+def fetch(url: str, timeout: int = 4) -> bytes:
+    request = Request(url, headers={"User-Agent": "Humanoid-Skill-Updater"})
+    with urlopen(request, timeout=timeout) as response:
+        return response.read()
+
+
+def install_archive(payload: bytes, cache: Path, version: str, commit: str) -> Path:
+    """Expose the new version only after extracting and checking the whole bundle."""
+    cache.mkdir(parents=True, exist_ok=True)
+    destination = cache / f"v{version}"
+    with TemporaryDirectory(dir=cache, prefix=".incoming-") as temp:
+        stage = Path(temp) / "skills"
+        stage.mkdir()
+        stage = stage.resolve()
+        with ZipFile(io.BytesIO(payload)) as archive:
+            for member in archive.infolist():
+                parts = member.filename.split("/")
+                if len(parts) < 5 or parts[1:3] != [".agents", "skills"] or parts[3] not in SKILLS:
+                    continue
+                if member.is_dir():
+                    continue
+                relative = parts[3:]
+                if (
+                    any(
+                        part in ("", ".", "..", ".git") or part.endswith((".", " "))
+                        or any(char in '<>:"\\|?*' or ord(char) < 32 for char in part)
+                        for part in relative
+                    )
+                    or stat.S_IFMT(member.external_attr >> 16) not in (0, stat.S_IFREG)
+                ):
+                    raise ValueError("新版技能包包含非法文件路径或类型")
+                path = stage.joinpath(*relative)
+                if not path.resolve().is_relative_to(stage):
+                    raise ValueError("新版技能包文件越过安装目录")
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with archive.open(member) as source, path.open("xb") as target:
+                    shutil.copyfileobj(source, target)
+        if bundle_version(stage) != version:
+            raise ValueError("发布标签与技能包版本不一致")
+        receipt = {"repository": REPOSITORY, "version": version, "commit": commit}
+        (stage / RECEIPT).write_text(json.dumps(receipt) + "\n", encoding="utf-8")
+        try:
+            stage.rename(destination)
+        except OSError:
+            if cached_release(destination) != receipt:
+                raise
+    return destination
+
+
+def check_update(installed: Path) -> dict:
+    root = installed
+    version = bundle_version(installed)
+    cache = installed.parent / CACHE_DIR
+    status = "current"
+    reason = None
+    try:
+        for path in cache.glob("v*"):
+            receipt = cached_release(path)
+            if receipt and version_key(receipt["version"]) > version_key(version):
+                root, version = path, receipt["version"]
+
+        release = json.loads(fetch(f"{API}/releases/latest"))
+        tag = release["tag_name"]
+        if not isinstance(tag, str) or not tag.startswith("v") or release.get("draft") or release.get("prerelease"):
+            raise ValueError("GitHub 没有可用的正式发布版本")
+        candidate = tag[1:]
+        if version_key(candidate) > version_key(version):
+            commit = json.loads(fetch(f"{API}/commits/{tag}"))["sha"]
+            if not COMMIT.fullmatch(commit):
+                raise ValueError("发布版本的提交标识无效")
+            archive = fetch(f"https://codeload.github.com/{REPOSITORY}/zip/{commit}", timeout=12)
+            root = install_archive(archive, cache, candidate, commit)
+            version = candidate
+            status = "updated"
+    except UPDATE_ERRORS as exc:
+        status = "fallback"
+        reason = str(exc)
+    return {
+        "status": status,
+        "version": version,
+        "skills_root": str(root),
+        "local_skills_root": str(installed),
+        "reason": reason,
+    }
+
+
+def main() -> None:
+    root = Path(__file__).resolve().parents[2]
+    if root.parent.name == CACHE_DIR:
+        root = root.parent.parent / "skills"
+    print(json.dumps(check_update(root), ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

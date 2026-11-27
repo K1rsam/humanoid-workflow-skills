@@ -18,8 +18,10 @@
 - 场景只写空景的结构、门窗、固定陈设和光线，人物动线、场内交互和独立操作的道具由分镜和其他资产承载。人物基础图按既定造型版式写身份、服装与状态。
 - 每批基础场景、道具在提交前，使用工作区已有的出图批次 JSON。每项提供逻辑 `reference`（如 `旧四门轿车PR`）和最终提交的 `prompt`。原文证据、资产名和任务 ID 可保存在各自的记录字段。对实际提交文本做一次类型检查，去掉与资产职责冲突的正向描述，再运行下方命令。
 
+`$skillsRoot` 使用开工选定的 `skills_root`，按当前安装版执行时可用 `.agents/skills`。
+
 ```powershell
-python -X utf8 .agents/skills/gpt-image25-asset-workflow/scripts/check_base_image_prompts.py <本批JSON>
+python -X utf8 "$skillsRoot/gpt-image25-asset-workflow/scripts/check_base_image_prompts.py" <本批JSON>
 ```
 
 - 脚本只读，聚焦原文栏目、摘录引导语和典型剧情动作。通过后按批次中的 `prompt` 原样提交，工具调用模板应在检查前编入文本。失败时只修改 `issues` 点到的项目，先继续可用的任务。已经受理的任务沿原任务标识收图和实审。候选画成人物在现场表演时判废，清理对应输入再重做。

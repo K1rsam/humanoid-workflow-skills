@@ -23,10 +23,10 @@
 
 ## 运行导出和复核
 
-从项目根使用可导入 Pillow 的本机 Python 执行 [export_delivery.py](../scripts/export_delivery.py)。下面用 PATH 中的 `python` 示例。若当前环境使用 `python3` 或 Codex 工作区自带的 Python，则替换为对应命令或路径。参数传入工作区实际路径。
+从项目根使用可导入 Pillow 的本机 Python 执行 [export_delivery.py](../scripts/export_delivery.py)。`$skillsRoot` 为开工选定的 `skills_root`，按当前安装版执行时可用 `.agents/skills`。按本机环境选择 Python 命令，参数传入工作区实际路径。
 
 ```powershell
-python -X utf8 .agents/skills/humanoid-one-click/scripts/export_delivery.py --source 已锁定基础分镜.md --manifest asset_manifest.json --project-config "实际导演项目/state/project_config.json" --title "剧名" --output "交付/剧名"
+python -X utf8 "$skillsRoot/humanoid-one-click/scripts/export_delivery.py" --source 已锁定基础分镜.md --manifest asset_manifest.json --project-config "实际导演项目/state/project_config.json" --title "剧名" --output "交付/剧名"
 ```
 
 - `--source` 使用导演的 `build_natural_timeline.py` 生成并经 `validate.py` 检查的未适配基础 MD。最终审改之后重锁源 MD 和哈希，再导出。

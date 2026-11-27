@@ -2,12 +2,24 @@
 name: humanoid-one-click
 description: 在 Humanoid 项目中响应“调用一键工作流”。先调用导演完成读稿与剧作分析，集中确认画风、成片画幅、模型及出图方式，从同一导演项目接续。连续完成资产三库与集数索引、基础图、分镜提示词、审改交付。人物用 Codex 原生 ImageGen，其他图可选即梦批量生成，站位默认使用文字锚点。最终交付 MD 和引用图片文件夹。
 metadata:
-  version: "1.2.7"
+  version: "1.3.0"
 ---
 
-# 一键短剧工作流 V1.2.7
+# 一键短剧工作流 V1.3.0
 
 显式口令为 `调用一键工作流` 或 `$humanoid-one-click`。三个技能目录同级安装于当前项目的 `.agents/skills/`。导演使用本包配套的 [ai-director-workflow V2.28.0](../ai-director-workflow/SKILL.md)，生图使用本包配套的 [gpt-image25-asset-workflow V2.1.6](../gpt-image25-asset-workflow/SKILL.md)。用同一项目、同一份权威资产表连续推进四步。按阶段加载子技能和所需参考。接入、图片和最终交付格式以本项目规则为准，导演的剧情、时长、接戏和内部校验合同继续用于生产。
+
+## 开工前检查 GitHub 版本
+
+每次顶层调用进入生产前实际运行一次 [更新检查脚本](scripts/update_from_github.py)。用本机可用的 Python，从当前安装的一键工作流目录定位该脚本。例如项目内安装时运行：
+
+```powershell
+python -X utf8 ".agents/skills/humanoid-one-click/scripts/update_from_github.py"
+```
+
+脚本匿名检查 [GitHub 最新正式 Release](https://github.com/K1rsam/humanoid-workflow-skills/releases/latest)。发现更高版本时，按发布提交下载整套三个 Skill 并验证后存入本机版本缓存。收到回执后，用 `skills_root` 中的三个 Skill 作为本次入口、参考和脚本的根目录。选到不同于当前入口的版本时，重新读取目标 `SKILL.md` 再执行。工作目录使用当前剧本项目，同一次调用只检查一次。独立调用导演或生图时也执行此检查。
+
+GitHub 不通、没有本机可用 Python 或更新未完成时，沿用回执选出的可用缓存版本或当前安装版，直接继续生产。开工状态记录实际使用的版本和 `skills_root`。需要本机原图时，从回执的 `local_skills_root` 下查找。技能维护和测试按用户当次指定范围执行。
 
 ## 一次接入
 
@@ -90,6 +102,7 @@ metadata:
 
 每次改动一键工作流的入口、参考规则或脚本时，同步升级 `metadata.version`、标题和下方版本记录。修订说明或修复问题升补丁号，兼容新增能力升次版本号，改变既有调用或交付约定且不兼容时升主版本号。升高一位时将右侧位数归零。维护交付时说明新版本与实际改动。
 
+- `1.3.0` 三个生产入口开工前检查 GitHub 正式版本，更新后全程使用同一套 Skill，网络不可用时沿用可用的本地版本。
 - `1.2.7` 将片长下限更正为包含 4 秒。Seedance 2.0 为 4–15 秒，2.5 为 4–30 秒。
 - `1.2.6` 加强场内碎片合并，导演时序、MD 编译和交付逐段检查片长。
 - `1.2.5` 开工一次展示导演推荐值和可改备选，明确 A 为原生出图，B 为即梦出场景道具、原生出人物。
