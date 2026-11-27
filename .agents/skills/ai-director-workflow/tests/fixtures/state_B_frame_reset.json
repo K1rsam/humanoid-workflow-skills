@@ -1,0 +1,13 @@
+{
+  "scene_id": "SC01", "scene_frame_uid": "FRAME02",
+  "frame_axes": {"x": "east", "z": "north"},
+  "fixed_anchors": [
+    {"anchor_uid": "DOOR", "world_x": 0, "world_z": 0, "orientation": "N"},
+    {"anchor_uid": "TABLE", "world_x": 2, "world_z": 0, "orientation": "E"}
+  ],
+  "characters": [
+    {"character_uid": "A", "scene_frame_uid": "FRAME02", "world_x": -1, "world_z": 0, "pose": "STANDING", "facing": "N"},
+    {"character_uid": "B", "scene_frame_uid": "FRAME02", "world_x": 0, "world_z": 1, "pose": "STANDING", "facing": "S"},
+    {"character_uid": "C", "scene_frame_uid": "FRAME02", "world_x": 1, "world_z": 0, "pose": "STANDING", "facing": "N"}
+  ]
+}

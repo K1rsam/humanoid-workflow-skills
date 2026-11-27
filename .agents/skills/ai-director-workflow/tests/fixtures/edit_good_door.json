@@ -1,0 +1,5 @@
+{
+  "outgoing": {"visual_owner": "甲", "shot_size": "MS", "camera_angle_deg": 0, "camera_side": "AXIS_A", "motion_state": "MOVING", "terminal_canonical_state_hash": "H2"},
+  "incoming": {"visual_owner": "甲", "shot_size": "MLS", "camera_angle_deg": 110, "camera_side": "AXIS_A", "motion_state": "MOVING", "start_canonical_state_hash": "H2"},
+  "interface": {"boundary_mode": "MATCH_CONTINUE", "same_scene": true, "bridge_type": "MATCH_ON_ACTION", "visual_discontinuity_mask_method": "DOORFRAME_OCCLUSION", "same_subject_exception_reason": "跨门槛动作在新角度连续完成", "padding_only": false}
+}

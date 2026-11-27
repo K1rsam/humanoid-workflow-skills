@@ -1,0 +1,8 @@
+{
+  "fight": {
+    "style_contrast_matrix": {"style_contrast_problem":"x","hero_solution":"y","opponent_adjustment":"z"},
+    "opponent_has_credible_response": true,
+    "exchanges": [{"intent":"x","setup":"x","opponent_response":"x","opening_created":"x","committed_action":"x","recovery":"x","next_opening":"x","next_opening_used":false,"followup_source":"random"}],
+    "impacts": []
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "reference_sources": [
+    {
+      "reference_id": "SC_EMPTY_01",
+      "reference_kind": "SCENE_IMAGE",
+      "blocking_confirmation": true,
+      "what_to_keep": ["structure", "material", "lighting"]
+    }
+  ]
+}

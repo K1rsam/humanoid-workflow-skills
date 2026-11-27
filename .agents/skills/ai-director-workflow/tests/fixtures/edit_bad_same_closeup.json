@@ -1,0 +1,5 @@
+{
+  "outgoing": {"visual_owner": "甲", "shot_size": "MCU", "camera_angle_deg": 0, "camera_side": "AXIS_A", "motion_state": "STATIC", "terminal_canonical_state_hash": "H3"},
+  "incoming": {"visual_owner": "甲", "shot_size": "CU", "camera_angle_deg": 5, "camera_side": "AXIS_A", "motion_state": "STATIC", "start_canonical_state_hash": "H3"},
+  "interface": {"boundary_mode": "MATCH_CONTINUE", "same_scene": true, "bridge_type": "NONE", "visual_discontinuity_mask_method": null, "padding_only": false}
+}

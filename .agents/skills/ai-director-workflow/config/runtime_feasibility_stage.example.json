@@ -1,0 +1,22 @@
+{
+  "workflow_version": "2.21.1",
+  "note": "Merge this stage after formal finalization and before scoring/final gate. Skill05/08/11/13 author the temporal graph; do not derive it mechanically from old per-line durations.",
+  "stages": [
+    {
+      "name": "runtime_feasibility_qa",
+      "depends_on": [],
+      "inputs": [
+        "state/temporal_beat_graph.json",
+        "episodes/EP*/cards/*.md",
+        "workspace:references/natural_runtime_duration_budget_knowledge.md",
+        "workspace:scripts/runtime_critical_path_gate.py"
+      ],
+      "outputs": ["state/runtime_feasibility_report.json"],
+      "command": [
+        "{python}", "{workspace}/scripts/runtime_critical_path_gate.py",
+        "--project", "{project}",
+        "--report", "{project}/state/runtime_feasibility_report.json"
+      ]
+    }
+  ]
+}

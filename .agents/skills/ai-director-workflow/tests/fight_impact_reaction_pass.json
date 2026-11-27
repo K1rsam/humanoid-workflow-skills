@@ -1,0 +1,58 @@
+{
+  "fight": {
+    "style_contrast_matrix": {
+      "style_contrast_problem": "compact technician cannot trade equal power with pressure boxer",
+      "hero_solution": "manage angle and distance, make the power fighter overcommit, then answer from the opening",
+      "opponent_adjustment": "shortens punches and crowds the technician"
+    },
+    "opponent_has_credible_response": true,
+    "scripted_one_sided": false,
+    "style_identity_drift": false,
+    "exchanges": [
+      {
+        "intent": "stop forward pressure",
+        "setup": "small lateral step and hand check",
+        "opponent_response": "opponent commits forward",
+        "opening_created": "lead side briefly opens",
+        "committed_action": "short direct counter",
+        "recovery": "both regain base at close range",
+        "next_opening": "opponent tightens guard and shifts weight",
+        "next_opening_used": true,
+        "followup_source": "reaction"
+      }
+    ],
+    "impacts": [
+      {
+        "impact_grade": "MEDIUM",
+        "reaction_before_contact": false,
+        "contact_visibility": true,
+        "reaction_mode": "trained_compact",
+        "state_persists_next_beat": true,
+        "reaction_anatomy": {
+          "primary_displacement": "small torso shift",
+          "base_response": "one corrective step",
+          "guard_response": "guard closes",
+          "breath_response": "short exhale",
+          "recovery_method": "re-square stance",
+          "persistent_state": "guard stays tighter"
+        }
+      },
+      {
+        "impact_grade": "HEAVY",
+        "reaction_before_contact": false,
+        "contact_visibility": true,
+        "reaction_mode": "trained_heavy",
+        "state_persists_next_beat": true,
+        "impact_hidden_by_cutaway": false,
+        "reaction_anatomy": {
+          "primary_displacement": "upper body driven backward",
+          "base_response": "rear foot steps back to catch balance",
+          "guard_response": "near-side guard drops then reforms",
+          "breath_response": "breath sharply interrupted",
+          "recovery_method": "brace against vehicle then re-square",
+          "persistent_state": "slower breathing and guarded posture"
+        }
+      }
+    ]
+  }
+}

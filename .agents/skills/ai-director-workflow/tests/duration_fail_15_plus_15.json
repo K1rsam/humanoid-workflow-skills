@@ -1,0 +1,8 @@
+{
+  "execution_cap": 15,
+  "block_runtime_preferred": 17.5,
+  "cards": [
+    {"id":"1-1A","runtime_preferred":9.2,"runtime_floor":8.4,"draw_duration":15,"split_reason":"BEAT_SAFETY_SPLIT"},
+    {"id":"1-1B","runtime_preferred":8.3,"runtime_floor":7.5,"draw_duration":15,"split_reason":"MODEL_CAP_SPLIT"}
+  ]
+}

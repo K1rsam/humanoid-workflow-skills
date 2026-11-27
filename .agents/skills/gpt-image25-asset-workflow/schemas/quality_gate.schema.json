@@ -1,0 +1,970 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "2.0.0"
+    },
+    "project_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "asset_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "asset_kind": {
+      "enum": [
+        "character",
+        "extras",
+        "scene",
+        "prop",
+        "opening_reference"
+      ]
+    },
+    "stage": {
+      "enum": [
+        "design",
+        "casting",
+        "costume",
+        "identity",
+        "five_view",
+        "seven_view",
+        "extras",
+        "scene",
+        "prop",
+        "opening_reference"
+      ]
+    },
+    "has_people": {
+      "type": "boolean"
+    },
+    "inspection_level": {
+      "enum": [
+        "text",
+        "image",
+        "video"
+      ]
+    },
+    "text_status": {
+      "enum": [
+        "pending",
+        "pass",
+        "fail"
+      ]
+    },
+    "images": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "image_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "required": [
+          "image_id",
+          "path",
+          "sha256"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0
+    },
+    "videos": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "required": [
+          "video_id",
+          "path",
+          "sha256"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0
+    },
+    "checks": {
+      "type": "object",
+      "properties": {
+        "script_fidelity": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "pending",
+                "pass",
+                "fail",
+                "na"
+              ]
+            },
+            "note": {
+              "type": "string",
+              "minLength": 1
+            },
+            "image_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "status",
+            "note",
+            "image_ids"
+          ],
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "status": {
+                    "const": "pass"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "image_ids": {
+                    "minItems": 1
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "project_aesthetics": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "pending",
+                "pass",
+                "fail",
+                "na"
+              ]
+            },
+            "note": {
+              "type": "string",
+              "minLength": 1
+            },
+            "image_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "status",
+            "note",
+            "image_ids"
+          ],
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "status": {
+                    "const": "pass"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "image_ids": {
+                    "minItems": 1
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "cast_distinction": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "pending",
+                "pass",
+                "fail",
+                "na"
+              ]
+            },
+            "note": {
+              "type": "string",
+              "minLength": 1
+            },
+            "image_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "status",
+            "note",
+            "image_ids"
+          ],
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "status": {
+                    "const": "pass"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "image_ids": {
+                    "minItems": 1
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "identity_consistency": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "pending",
+                "pass",
+                "fail",
+                "na"
+              ]
+            },
+            "note": {
+              "type": "string",
+              "minLength": 1
+            },
+            "image_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "status",
+            "note",
+            "image_ids"
+          ],
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "status": {
+                    "const": "pass"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "image_ids": {
+                    "minItems": 1
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "costume_design": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "pending",
+                "pass",
+                "fail",
+                "na"
+              ]
+            },
+            "note": {
+              "type": "string",
+              "minLength": 1
+            },
+            "image_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "status",
+            "note",
+            "image_ids"
+          ],
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "status": {
+                    "const": "pass"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "image_ids": {
+                    "minItems": 1
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "costume_structure": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "pending",
+                "pass",
+                "fail",
+                "na"
+              ]
+            },
+            "note": {
+              "type": "string",
+              "minLength": 1
+            },
+            "image_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "status",
+            "note",
+            "image_ids"
+          ],
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "status": {
+                    "const": "pass"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "image_ids": {
+                    "minItems": 1
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "grooming": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "pending",
+                "pass",
+                "fail",
+                "na"
+              ]
+            },
+            "note": {
+              "type": "string",
+              "minLength": 1
+            },
+            "image_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "status",
+            "note",
+            "image_ids"
+          ],
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "status": {
+                    "const": "pass"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "image_ids": {
+                    "minItems": 1
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "asset_layout": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "pending",
+                "pass",
+                "fail",
+                "na"
+              ]
+            },
+            "note": {
+              "type": "string",
+              "minLength": 1
+            },
+            "image_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "status",
+            "note",
+            "image_ids"
+          ],
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "status": {
+                    "const": "pass"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "image_ids": {
+                    "minItems": 1
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "reference_isolation": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "pending",
+                "pass",
+                "fail",
+                "na"
+              ]
+            },
+            "note": {
+              "type": "string",
+              "minLength": 1
+            },
+            "image_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "status",
+            "note",
+            "image_ids"
+          ],
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "status": {
+                    "const": "pass"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "image_ids": {
+                    "minItems": 1
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "scene_spatial_consistency": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "pending",
+                "pass",
+                "fail",
+                "na"
+              ]
+            },
+            "note": {
+              "type": "string",
+              "minLength": 1
+            },
+            "image_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "status",
+            "note",
+            "image_ids"
+          ],
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "status": {
+                    "const": "pass"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "image_ids": {
+                    "minItems": 1
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "pixel_identity_copy": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "pending",
+                "pass",
+                "fail",
+                "na"
+              ]
+            },
+            "note": {
+              "type": "string",
+              "minLength": 1
+            },
+            "image_ids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "status",
+            "note",
+            "image_ids"
+          ],
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "status": {
+                    "const": "pass"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "image_ids": {
+                    "minItems": 1
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "required": [
+        "script_fidelity",
+        "project_aesthetics",
+        "cast_distinction",
+        "identity_consistency",
+        "costume_design",
+        "costume_structure",
+        "grooming",
+        "asset_layout",
+        "reference_isolation",
+        "scene_spatial_consistency",
+        "pixel_identity_copy"
+      ],
+      "additionalProperties": false
+    },
+    "pixel_copy_required": {
+      "type": "boolean"
+    },
+    "pixel_copy": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "source_image_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "target_image_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "regions": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 3,
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "minItems": 4,
+                "maxItems": 4
+              }
+            }
+          },
+          "required": [
+            "source_image_id",
+            "target_image_id",
+            "regions"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "media_status": {
+      "enum": [
+        "MEDIA_CONTINUITY_UNVERIFIED",
+        "MEDIA_CONTINUITY_VERIFIED"
+      ]
+    },
+    "inspection_note": {
+      "type": "string",
+      "minLength": 1
+    },
+    "passed": {
+      "type": "boolean"
+    },
+    "bindings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "character_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "identity_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "age_stage": {
+            "type": "string",
+            "minLength": 1
+          },
+          "identity_version": {
+            "type": "string",
+            "minLength": 1
+          },
+          "hair_version": {
+            "type": "string",
+            "minLength": 1
+          },
+          "costume_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "character_id",
+          "identity_id",
+          "age_stage",
+          "identity_version",
+          "hair_version",
+          "costume_id"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0
+    },
+    "reference_ids": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true
+    }
+  },
+  "required": [
+    "schema_version",
+    "project_id",
+    "asset_id",
+    "asset_kind",
+    "stage",
+    "has_people",
+    "inspection_level",
+    "text_status",
+    "images",
+    "videos",
+    "checks",
+    "pixel_copy_required",
+    "pixel_copy",
+    "media_status",
+    "inspection_note",
+    "passed",
+    "bindings",
+    "reference_ids"
+  ],
+  "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Asset visual review V2.0 — evidence, applicability and media scope",
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "passed": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "inspection_level": {
+            "enum": [
+              "image",
+              "video"
+            ]
+          },
+          "images": {
+            "minItems": 1
+          },
+          "text_status": {
+            "const": "pass"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "inspection_level": {
+            "const": "text"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "passed": {
+            "const": false
+          },
+          "media_status": {
+            "const": "MEDIA_CONTINUITY_UNVERIFIED"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "pixel_copy_required": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "pixel_copy": {
+            "type": "object",
+            "properties": {
+              "source_image_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "target_image_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "regions": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 3,
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "minItems": 4,
+                  "maxItems": 4
+                }
+              }
+            },
+            "required": [
+              "source_image_id",
+              "target_image_id",
+              "regions"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "media_status": {
+            "const": "MEDIA_CONTINUITY_VERIFIED"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "inspection_level": {
+            "const": "video"
+          },
+          "videos": {
+            "minItems": 1
+          },
+          "passed": {
+            "const": true
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "pixel_copy_required": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "asset_kind": {
+            "const": "character"
+          },
+          "stage": {
+            "enum": [
+              "five_view",
+              "seven_view"
+            ]
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "stage": {
+                  "const": "five_view"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "pixel_copy": {
+                  "properties": {
+                    "regions": {
+                      "minItems": 2,
+                      "maxItems": 2
+                    }
+                  }
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "pixel_copy": {
+                  "properties": {
+                    "regions": {
+                      "minItems": 3,
+                      "maxItems": 3
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

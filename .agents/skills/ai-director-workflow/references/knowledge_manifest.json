@@ -1,0 +1,413 @@
+{
+  "version": "2026-09-20-v2.21.1-continuity-control-and-release-contract",
+  "source_priority": [
+    "current_platform_capabilities",
+    "official_model_docs",
+    "project_verified_rules",
+    "cinematography_color_official_docs",
+    "community_experience"
+  ],
+  "sources": [
+    {
+      "topic": "Codex AGENTS",
+      "url": "https://openai.com/index/unrolling-the-codex-agent-loop/",
+      "authority": "official"
+    },
+    {
+      "topic": "Codex harness engineering",
+      "url": "https://openai.com/index/harness-engineering/",
+      "authority": "official"
+    },
+    {
+      "topic": "Seedance 2.0",
+      "url": "https://seed.bytedance.com/zh/blog/official-launch-of-seedance-2-0",
+      "authority": "official"
+    },
+    {
+      "topic": "Seedance 2.5",
+      "url": "https://seed.bytedance.com/en/blog/one-take-creation-flexible-referencing-introducing-seedance-2-5",
+      "authority": "official"
+    },
+    {
+      "topic": "Seedance 2.5 Douyin same-prompt comparison candidate",
+      "url": "https://jingxuan.douyin.com/m/video/7608157776037299130",
+      "authority": "community-candidate-c"
+    },
+    {
+      "topic": "Seedance 2.5 YouTube 30-second one-take candidate",
+      "url": "https://www.youtube.com/watch?v=Ii5vlQMsgl8",
+      "authority": "community-candidate-c"
+    },
+    {
+      "topic": "ARRI REVEAL",
+      "url": "https://www.arri.com/en/learn-help/learn-help-camera-system/image-science/reveal-color-science",
+      "authority": "official"
+    },
+    {
+      "topic": "RED IPP2",
+      "url": "https://support.red.com/hc/en-us/articles/115004913827-IPP2-Overview",
+      "authority": "official"
+    },
+    {
+      "topic": "ACES2",
+      "url": "https://docs.acescentral.com/background/about-aces-2/",
+      "authority": "official"
+    },
+    {
+      "topic": "DaVinci Colorist Guide",
+      "url": "https://documents.blackmagicdesign.com/UserManuals/DaVinci-Resolve-20-Colorist-Guide.pdf",
+      "authority": "official"
+    },
+    {
+      "topic": "Adobe shot continuity",
+      "url": "https://www.adobe.com/creativecloud/video/production/cinematography/camera-shots-and-angles.html",
+      "authority": "high"
+    },
+    {
+      "topic": "ASC script lining / shot coverage",
+      "url": "https://theasc.com/articles/shot-craft-analyzing-a-script",
+      "authority": "industry"
+    },
+    {
+      "topic": "ASC camera placement / blocking / eyeline",
+      "url": "https://theasc.com/articles/shot-craft-where-do-you-put-the-camera",
+      "authority": "industry"
+    },
+    {
+      "topic": "ASC camera movement motivation/tools",
+      "url": "https://theasc.com/articles/shot-craft-camera-movement",
+      "authority": "industry"
+    },
+    {
+      "topic": "ASC lens and perspective choices",
+      "url": "https://theasc.com/articles/shot-craft-fresh-perspectives",
+      "authority": "industry"
+    },
+    {
+      "topic": "Adobe shot reverse shot / 180 / eyeline",
+      "url": "https://www.adobe.com/creativecloud/video/production/cinematography/camera-shots-and-angles/reverse-shot.html",
+      "authority": "high"
+    },
+    {
+      "topic": "Adobe continuity editing",
+      "url": "https://www.adobe.com/creativecloud/video/hub/ideas/what-is-continuity-editing-in-film.html",
+      "authority": "high"
+    },
+    {
+      "topic": "Adobe OTS",
+      "url": "https://www.adobe.com/creativecloud/video/production/cinematography/camera-shots-and-angles/over-the-shoulder-shot.html",
+      "authority": "high"
+    },
+    {
+      "topic": "StudioBinder storyboard composition",
+      "url": "https://www.studiobinder.com/blog/storyboard-composition-techniques/",
+      "authority": "practical"
+    },
+    {
+      "topic": "StudioBinder storyboard camera movement",
+      "url": "https://www.studiobinder.com/blog/storyboard-camera-movement/",
+      "authority": "practical"
+    },
+    {
+      "topic": "StudioBinder continuity / 30-degree rule",
+      "url": "https://www.studiobinder.com/blog/what-is-continuity-editing-in-film/",
+      "authority": "practical"
+    },
+    {
+      "topic": "BFI camera movement / static scene reasoning",
+      "url": "https://www.bfi.org.uk/sight-and-sound/interviews/martin-scorsese-king-comedy",
+      "authority": "high"
+    },
+    {
+      "topic": "ASC foreground depth composition / Sunrise",
+      "url": "https://theasc.com/articles/sunrise-almendros",
+      "authority": "industry"
+    },
+    {
+      "topic": "ASC deep focus foreground-background / Citizen Kane",
+      "url": "https://theasc.com/articles/realism-for-citizen-kane",
+      "authority": "industry"
+    },
+    {
+      "topic": "Adobe foreground middleground background depth",
+      "url": "https://www.adobe.com/creativecloud/photography/hub/guides/foreground-middleground-background.html",
+      "authority": "high"
+    },
+    {
+      "topic": "Adobe wide shot composition",
+      "url": "https://www.adobe.com/qa_en/creativecloud/video/production/cinematography/camera-shots-and-angles/wide-shot.html",
+      "authority": "high"
+    },
+    {
+      "topic": "StudioBinder foreground framing and depth",
+      "url": "https://www.studiobinder.com/camera-shots/composition/foreground-in-film/",
+      "authority": "practical"
+    },
+    {
+      "topic": "Adobe reaction shots / camera shots & angles",
+      "url": "https://www.adobe.com/au/creativecloud/video/production/cinematography/camera-shots-and-angles.html",
+      "authority": "high"
+    },
+    {
+      "topic": "ASC suspense framing / negative space / short-side / obstruction",
+      "url": "https://theasc.com/articles/shot-craft-halloween-horrors-creating-visual-cues-to-foster-fright",
+      "authority": "industry"
+    },
+    {
+      "topic": "ASC visual obstruction as character psychology / Narc",
+      "url": "https://theasc.com/articles/narc-arresting-images",
+      "authority": "industry"
+    },
+    {
+      "topic": "Adobe reveal pan",
+      "url": "https://www.adobe.com/au/creativecloud/video/production/cinematography/camera-shots-and-angles/pan-shot.html",
+      "authority": "high"
+    },
+    {
+      "topic": "StudioBinder reaction shot grammar",
+      "url": "https://www.studiobinder.com/blog/what-is-a-reaction-shot-definition/",
+      "authority": "practical"
+    },
+    {
+      "topic": "StudioBinder blocking and staging / visual subtext",
+      "url": "https://www.studiobinder.com/blog/blocking-and-staging-scenes/",
+      "authority": "practical"
+    },
+    {
+      "topic": "StudioBinder screen direction continuity",
+      "url": "https://www.studiobinder.com/blog/what-is-screen-direction-in-film/",
+      "authority": "practical"
+    },
+    {
+      "topic": "StudioBinder storyboard continuity rules",
+      "url": "https://www.studiobinder.com/blog/storyboard-rules/",
+      "authority": "practical"
+    },
+    {
+      "topic": "StudioBinder OTS framing and matched reverse",
+      "url": "https://www.studiobinder.com/camera-shots/framing/over-the-shoulder-shot/",
+      "authority": "practical"
+    },
+    {
+      "topic": "Oxford three-character dialogue coverage",
+      "url": "https://academic.oup.com/book/39668/chapter-abstract/339655937",
+      "authority": "academic"
+    },
+    {
+      "topic": "Learn About Film 30 degree rule",
+      "url": "https://learnaboutfilm.com/film-language/sequence/",
+      "authority": "practical"
+    },
+    {
+      "topic": "StudioBinder slow motion emphasis",
+      "url": "https://www.studiobinder.com/blog/how-to-use-slow-motion-in-film-to-create-iconic-moments/",
+      "authority": "practical"
+    },
+    {
+      "topic": "Walter Murch Rule of Six / eye trace",
+      "url": "https://bpb-us-w2.wpmucdn.com/portfolio.newschool.edu/dist/2/14941/files/2017/06/Murch-Walter-in-the-blink-of-an-eye-RULEofSIX-1tly3uz.pdf",
+      "authority": "primary-text"
+    },
+    {
+      "topic": "Adobe editing Rule of Six / eye trace",
+      "url": "https://www.adobe.com/be_en/creativecloud/video/discover/edit-a-video.html",
+      "authority": "high"
+    },
+    {
+      "topic": "Adobe shot list / minimal useful coverage",
+      "url": "https://www.adobe.com/creativecloud/video/discover/shot-list.html",
+      "authority": "high"
+    },
+    {
+      "topic": "Adobe master shot / complex master reduces setups",
+      "url": "https://www.adobe.com/creativecloud/video/production/cinematography/camera-shots-and-angles/master-shot.html",
+      "authority": "high"
+    },
+    {
+      "topic": "StudioBinder shot list / unnecessary coverage",
+      "url": "https://www.studiobinder.com/blog/what-is-a-shot-list-example/",
+      "authority": "practical"
+    },
+    {
+      "topic": "Filmmakers Academy coverage planning / avoid over-cover",
+      "url": "https://www.filmmakersacademy.com/coverage-and-shotlists/",
+      "authority": "industry-practical"
+    },
+    {
+      "topic": "ASC lookbook / script lining / overhead director plan",
+      "url": "https://theasc.com/articles/shot-craft-analyzing-a-script",
+      "authority": "industry"
+    },
+    {
+      "topic": "StudioBinder storyboard blocking / actor and camera movement",
+      "url": "https://www.studiobinder.com/storyboard-blocking/",
+      "authority": "practical"
+    },
+    {
+      "topic": "StudioBinder shot list reference images / shot specs",
+      "url": "https://www.studiobinder.com/blog/how-to-make-a-shot-list/",
+      "authority": "practical"
+    },
+    {
+      "topic": "StudioBinder shot list template / lens frame rate movement",
+      "url": "https://www.studiobinder.com/blog/shot-list-template-free-download/",
+      "authority": "practical"
+    },
+    {
+      "topic": "ASC Lawrence Sher lookbook / ShotDeck reference methodology",
+      "url": "https://theasc.com/article/shot-craft-staying-creative-in-quarantine-with-lawrence-sher-asc/",
+      "authority": "industry"
+    },
+    {
+      "topic": "ASC practical color temperature / dark scene separation",
+      "url": "https://theasc.com/articles/lighting-the-day-of-the-jackal",
+      "authority": "industry"
+    },
+    {
+      "topic": "B&H focal length / distance / perspective",
+      "url": "https://www.bhphotovideo.com/explora/video/tips-and-solutions/filmmaking-test-how-format-size-affects-your-focal-length",
+      "authority": "technical-practical"
+    },
+    {
+      "topic": "StudioBinder rack focus / focus choreography",
+      "url": "https://www.studiobinder.com/camera-shots/focus/rack-focus-shot/",
+      "authority": "practical"
+    },
+    {
+      "topic": "Adobe J/L cuts / sound bridge",
+      "url": "https://helpx.adobe.com/ie/premiere/desktop/edit-projects/trim-clips/perform-j-cuts-and-l-cuts.html",
+      "authority": "high"
+    },
+    {
+      "topic": "Action choreography clarity / The Raid / Gareth Evans",
+      "url": "https://www.flicks.com.au/features/interview-the-raid-2-berandal-director-gareth-evans/",
+      "authority": "filmmaker_interview"
+    },
+    {
+      "topic": "Action choreography visibility / John Wick Chapter 3",
+      "url": "https://theasc.com/articles/john-wick-chapter-3-slayin-in-the-rain",
+      "authority": "industry"
+    },
+    {
+      "topic": "Action clarity and geography / Christopher McQuarrie",
+      "url": "https://www.filmcomment.com/interview/christopher-mcquarrie/",
+      "authority": "filmmaker_interview"
+    },
+    {
+      "topic": "Action eye trace / Mad Max Fury Road",
+      "url": "https://vashivisuals.com/the-editing-of-mad-max-fury-road/",
+      "authority": "practical"
+    },
+    {
+      "topic": "Jackie Chan action-comedy grammar / environment rhythm pain finish",
+      "url": "https://www.youtube.com/watch?v=Z1PCtIaM_GQ",
+      "authority": "analysis"
+    },
+    {
+      "topic": "Crouching Tiger fight geography / camera distance / depth",
+      "url": "https://theasc.com/articles/crouching-tiger-hidden-dragon-cinematography",
+      "authority": "industry"
+    },
+    {
+      "topic": "Gladiator strategic battle geography / physical action photography",
+      "url": "https://theasc.com/articles/gladiator-death-or-glory",
+      "authority": "industry"
+    },
+    {
+      "topic": "Gladiator strategic battle plan",
+      "url": "https://theasc.com/articles/ac-gallery-gladiator",
+      "authority": "industry"
+    },
+    {
+      "topic": "LOTR Helm's Deep storyboard / dark battle readability",
+      "url": "https://theasc.com/article/a-fellowship-in-trouble-lord-of-the-rings-the-two-towers/",
+      "authority": "industry"
+    },
+    {
+      "topic": "Adobe sequence shot / match on action",
+      "url": "https://www.adobe.com/creativecloud/video/production/cinematography/camera-shots-and-angles/sequence-shot.html",
+      "authority": "high"
+    },
+    {
+      "topic": "NYC MOME Background Action glossary",
+      "url": "https://www.nyc.gov/site/mome/industries/glossary.page",
+      "authority": "official-industry"
+    },
+    {
+      "topic": "Douban audience response - Flash Point / grounded MMA action",
+      "url": "https://movie.douban.com/review/1223459/",
+      "authority": "community_experience"
+    },
+    {
+      "topic": "Douban audience response - SPL / close weapon fight",
+      "url": "https://movie.douban.com/review/12303470/",
+      "authority": "community_experience"
+    },
+    {
+      "topic": "Douban audience response - The Raid / environment, exchanges, mistakes",
+      "url": "https://movie.douban.com/review/5562871/",
+      "authority": "community_experience"
+    },
+    {
+      "topic": "Douban audience response - Tom-Yum-Goong / long-take spatial continuity",
+      "url": "https://movie.douban.com/subject/1417555/reviews",
+      "authority": "community_experience"
+    },
+    {
+      "topic": "Douban audience response - Drunken Master II / style identity and rhythm",
+      "url": "https://movie.douban.com/review/13865552/",
+      "authority": "community_experience"
+    },
+    {
+      "topic": "Douban audience response - The Master / weapon problem-solving",
+      "url": "https://movie.douban.com/review/7688987/",
+      "authority": "community_experience"
+    },
+    {
+      "topic": "Douban audience response - The Grandmaster / gaze, pre-fight tension, speed contrast",
+      "url": "https://movie.douban.com/review/5784645/",
+      "authority": "community_experience"
+    },
+    {
+      "topic": "Douban audience response - Bourne / efficient direct action",
+      "url": "https://movie.douban.com/review/6358629/",
+      "authority": "community_experience"
+    },
+    {
+      "topic": "Douban audience response - John Wick 3 / visible complete action",
+      "url": "https://movie.douban.com/review/10189079/",
+      "authority": "community_experience"
+    },
+    {
+      "topic": "Douban audience response - Mission Impossible Fallout / close-space impact",
+      "url": "https://movie.douban.com/review/9906789/",
+      "authority": "community_experience"
+    },
+    {
+      "topic": "Douban audience response - Fight Against Evil 2 / grounded close-quarters action",
+      "url": "https://movie.douban.com/review/15308526/",
+      "authority": "community_experience"
+    },
+    {
+      "topic": "Douban audience response - Eye for an Eye / logic critique and varied fights",
+      "url": "https://movie.douban.com/review/14452944/",
+      "authority": "community_experience"
+    },
+    {
+      "topic": "Douban audience response - Raging Fire / spatial compression",
+      "url": "https://movie.douban.com/review/13735942/",
+      "authority": "community_experience"
+    },
+    {
+      "topic": "Douban audience response - Kung Fu Jungle / distinct technique categories",
+      "url": "https://movie.douban.com/review/7173502/",
+      "authority": "community_experience"
+    },
+    {
+      "topic": "Douban audience response - SPL Paradox / narrow-space combat",
+      "url": "https://movie.douban.com/review/8765958/",
+      "authority": "community_experience"
+    }
+  ],
+  "update_policy": "Do not rescan the internet for every screenplay. Update when model/platform changes, knowledge is missing, user explicitly requests research, or an external director template/reference requires method validation."
+}

@@ -1,0 +1,37 @@
+{
+  "workflow_version": "2.21.1",
+  "stages": [
+    {
+      "name": "compact_format",
+      "depends_on": [],
+      "inputs": [
+        "_tmp/raw_cards/EP*/*.raw.md",
+        "workspace:references/output_format_v2_21_0.md",
+        "workspace:scripts/enforce_compact_shot_format_v2_21_0.py"
+      ],
+      "outputs": ["state/shot_duration_ledger_v2_21_0.json"],
+      "command": [
+        "{python}",
+        "{workspace}/scripts/enforce_compact_shot_format_v2_21_0.py",
+        "--cards-root", "{project}/_tmp/raw_cards",
+        "--ledger", "{project}/state/shot_duration_ledger_v2_21_0.json",
+        "--apply"
+      ]
+    },
+    {
+      "name": "compact_format_qa",
+      "depends_on": ["compact_format"],
+      "inputs": [
+        "_tmp/raw_cards/EP*/*.raw.md",
+        "workspace:scripts/qa_compact_shot_format_v2_21_0.py"
+      ],
+      "outputs": ["state/compact_shot_format_qa_v2_21_0.json"],
+      "command": [
+        "{python}",
+        "{workspace}/scripts/qa_compact_shot_format_v2_21_0.py",
+        "{project}/_tmp/raw_cards",
+        "--report", "{project}/state/compact_shot_format_qa_v2_21_0.json"
+      ]
+    }
+  ]
+}

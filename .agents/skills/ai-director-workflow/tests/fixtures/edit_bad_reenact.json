@@ -1,0 +1,5 @@
+{
+  "outgoing": {"visual_owner": "甲", "shot_size": "MS", "camera_angle_deg": 0, "camera_side": "AXIS_A", "motion_state": "MOVING", "terminal_canonical_state_hash": "H4"},
+  "incoming": {"visual_owner": "乙", "shot_size": "CU", "camera_angle_deg": 80, "camera_side": "AXIS_A", "motion_state": "STATIC", "start_canonical_state_hash": "H4", "reenacts_previous_completed_action": true},
+  "interface": {"boundary_mode": "EDITORIAL_CUT", "same_scene": true, "bridge_type": "REACTION_RECEIVER", "visual_discontinuity_mask_method": "SUBJECT_CHANGE", "padding_only": false}
+}

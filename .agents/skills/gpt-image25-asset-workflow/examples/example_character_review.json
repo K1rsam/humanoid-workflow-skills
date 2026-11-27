@@ -1,0 +1,85 @@
+{
+  "schema_version": "2.0.0",
+  "project_id": "EXAMPLE_ONLY",
+  "asset_id": "ASSET_001",
+  "asset_kind": "character",
+  "stage": "five_view",
+  "has_people": true,
+  "bindings": [
+    {
+      "character_id": "CHAR_001_ADULT",
+      "identity_id": "PERSON_001",
+      "age_stage": "adult",
+      "identity_version": "v1.0",
+      "hair_version": "HAIR01",
+      "costume_id": "LOOK_001"
+    }
+  ],
+  "reference_ids": [],
+  "inspection_level": "text",
+  "text_status": "pending",
+  "images": [],
+  "videos": [],
+  "checks": {
+    "script_fidelity": {
+      "status": "pending",
+      "note": "尚未生成并读取真实图片",
+      "image_ids": []
+    },
+    "project_aesthetics": {
+      "status": "pending",
+      "note": "尚未生成并读取真实图片",
+      "image_ids": []
+    },
+    "cast_distinction": {
+      "status": "pending",
+      "note": "尚未生成并读取真实图片",
+      "image_ids": []
+    },
+    "identity_consistency": {
+      "status": "pending",
+      "note": "尚未生成并读取真实图片",
+      "image_ids": []
+    },
+    "costume_design": {
+      "status": "pending",
+      "note": "尚未生成并读取真实图片",
+      "image_ids": []
+    },
+    "costume_structure": {
+      "status": "pending",
+      "note": "尚未生成并读取真实图片",
+      "image_ids": []
+    },
+    "grooming": {
+      "status": "pending",
+      "note": "尚未生成并读取真实图片",
+      "image_ids": []
+    },
+    "asset_layout": {
+      "status": "pending",
+      "note": "尚未生成并读取真实图片",
+      "image_ids": []
+    },
+    "reference_isolation": {
+      "status": "pending",
+      "note": "尚未生成并读取真实图片",
+      "image_ids": []
+    },
+    "scene_spatial_consistency": {
+      "status": "na",
+      "note": "单人人物板无场景空间检查",
+      "image_ids": []
+    },
+    "pixel_identity_copy": {
+      "status": "na",
+      "note": "首套身份母版尚未生成，本记录不是换装复用检查",
+      "image_ids": []
+    }
+  },
+  "pixel_copy_required": false,
+  "pixel_copy": null,
+  "media_status": "MEDIA_CONTINUITY_UNVERIFIED",
+  "inspection_note": "仅示范记录结构，未生图，未做实图检查",
+  "passed": false
+}

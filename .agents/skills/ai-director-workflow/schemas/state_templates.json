@@ -1,0 +1,114 @@
+{
+  "project_config": {
+    "runtime_feasibility_required": true,
+    "cinematic_decision_contract_required": true,
+    "timestamp_view_required": false,
+    "generated_media_review_required": false,
+    "model": "Seedance 2.5",
+    "segment_seconds": 15,
+    "aspect_ratio": "16:9",
+    "default_prompt_mode": "storyboard_shotlist",
+    "knowledge_version": "2026-09-20-v2.21.1-runtime-contract-errata"
+  },
+  "calibration_state": {
+    "stage": "FINAL_CALIBRATION",
+    "final_skill_number": 17,
+    "status": "NEEDS_REVIEW"
+  },
+  "coverage_statuses": [
+    "COVERED",
+    "MISSING",
+    "DUPLICATED",
+    "INHERITED_STATE",
+    "INTENTIONALLY_REPEATED"
+  ],
+  "workflow_statuses": [
+    "PASS",
+    "LOCKED",
+    "NEEDS_REVIEW",
+    "REVIEW_DEPENDENT",
+    "DIRTY",
+    "RECHECK",
+    "FAIL"
+  ],
+  "segment_prompt_modes": [
+    "storyboard_shotlist",
+    "continuous_action_vfx"
+  ],
+  "reference_target_plan": {
+    "status": "NO_EXTERNAL_REFERENCE",
+    "reference_sources": [],
+    "reference_conflicts": []
+  },
+  "cinematography_plan": {
+    "shots": [],
+    "scene_physical_state_locks": [],
+    "geometry_visibility_budgets": []
+  },
+  "cinematic_decision_state": {
+    "schema_version": "1.0",
+    "status": "DIRTY",
+    "style_authority": "VISUAL_BIBLE",
+    "named_creator_references_analysis_only": true,
+    "beats": []
+  },
+  "generated_video_review": {
+    "schema_version": "1.0",
+    "mode": "SINGLE",
+    "decision": "INSUFFICIENT_EVIDENCE",
+    "media_validation_status": "MEDIA_CONTINUITY_UNVERIFIED",
+    "reviewed_media": [],
+    "issues": []
+  },
+  "prop_transfer_ledger": [],
+  "duration_display_contract": {
+    "draw_duration_seconds": "user_visible_segment_total",
+    "shot_duration_seconds": "user_visible_direct_zone_before_each_shot",
+    "render_location": "immediately_before_each_direct_zone_shot_line"
+  },
+  "temporal_beat_graph": {
+    "schema_version": "1.0",
+    "scope": "project_or_continuous_story_block",
+    "locked_card_ids": [],
+    "minimum_necessary_card_count": 0,
+    "card_boundary_reasons": [],
+    "formal_sha256": {},
+    "cards": []
+  },
+  "action_vfx_plan": {
+    "prepass_status": "NOT_REQUIRED",
+    "combatant_anchor_maps": [],
+    "combat_style_profiles": [],
+    "combat_action_atoms": [],
+    "exchange_units": [],
+    "active_threat_queues": [],
+    "action_route_maps": [],
+    "weapon_state_ledger": [],
+    "mounted_combat_states": [],
+    "action_complexity_budget": [],
+    "action_stage_look_delta": [],
+    "shot_action_bindings": [],
+    "action_continuity_deltas": [],
+    "background_motion_class": "NOT_REQUIRED",
+    "background_action_tracks": [],
+    "background_action_text_by_shot": {},
+    "action_handoff_states": [],
+    "shot_local_combat_anchors": [],
+    "no_rewind_guard": true,
+    "background_action_track_states": [],
+    "combat_technique_identities": [],
+    "technique_chain_grammars": [],
+    "opponent_intelligence_maps": [],
+    "impact_beat_ledger": [],
+    "combat_gaze_states": [],
+    "end_expression_states": [],
+    "range_transition_states": [],
+    "setpiece_progression": [],
+    "requires_combat_gaze_guard": false,
+    "requires_impact_guard": false,
+    "requires_technique_identity": false,
+    "requires_opponent_resistance": false
+  },
+  "physical_capability_ledger": [],
+  "joint_action_ownership_ledger": []
+}

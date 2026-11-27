@@ -1,0 +1,5 @@
+{
+  "world_changed_only_to_preserve_screen_side": true,
+  "segment_a_end": {"scene_frame_id":"S1","characters":{"CHAR_A":{"world_x":0.30,"world_z":0.50,"pose":"standing","contact_state":[],"held_props":[],"physical_capability":"NORMAL","action_phase":"STILL","relation_topology":{}}}},
+  "segment_b_start": {"scene_frame_id":"S1","characters":{"CHAR_A":{"world_x":0.70,"world_z":0.50,"pose":"standing","contact_state":[],"held_props":[],"physical_capability":"NORMAL","action_phase":"STILL","relation_topology":{},"position_change_reason":"keep screen left","movement_path":"none"}}}
+}

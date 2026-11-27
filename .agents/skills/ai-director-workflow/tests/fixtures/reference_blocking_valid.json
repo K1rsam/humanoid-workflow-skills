@@ -1,0 +1,11 @@
+{
+  "reference_sources": [
+    {
+      "reference_id": "SC_BLOCKOUT_01",
+      "reference_kind": "SCENE_IMAGE",
+      "blocking_confirmation": true,
+      "contains_character_blockout": true,
+      "canonical_blocking_match": true
+    }
+  ]
+}

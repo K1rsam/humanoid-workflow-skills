@@ -1,0 +1,384 @@
+#!/usr/bin/env python3
+"""Read-only V2 record, identity-routing, file and pixel-evidence checks.
+
+This checks recorded claims and files. It does not judge aesthetics or inspect
+video continuity. Pending records can be valid without being image-approved.
+Only file/pixel inspection requires Pillow. No API key or network is used.
+"""
+from pathlib import Path
+import argparse
+import hashlib
+import json
+import re
+import sys
+
+VERSION = '2.0.0'
+CHECKS = ('script_fidelity', 'project_aesthetics', 'cast_distinction',
+          'identity_consistency', 'costume_design', 'costume_structure',
+          'grooming', 'asset_layout', 'reference_isolation',
+          'scene_spatial_consistency', 'pixel_identity_copy')
+KINDS = {'character', 'extras', 'scene', 'prop', 'opening_reference'}
+STAGES = {'design', 'casting', 'costume', 'identity', 'five_view', 'seven_view', 'extras', 'scene', 'prop', 'opening_reference'}
+STATES = {'queued', 'designed', 'generated', 'reviewed', 'revision_needed', 'approved', 'exported'}
+READY = {'generated', 'reviewed', 'approved', 'exported'}
+FINAL = {'approved', 'exported'}
+BINDING_KEYS = ('character_id', 'identity_id', 'age_stage', 'identity_version', 'hair_version', 'costume_id')
+
+class RecordError(ValueError):
+    pass
+
+def require(condition, message):
+    if not condition:
+        raise RecordError(message)
+
+def text(value):
+    return isinstance(value, str) and bool(value.strip())
+
+def fields(record, names, label):
+    require(isinstance(record, dict), label + ': object required')
+    require(all(name in record for name in names), label + ': missing required fields')
+
+def array(value, label):
+    require(isinstance(value, list), label + ': array required')
+    return value
+
+def unique_rows(rows, key, label):
+    result = {}
+    for row in array(rows, label):
+        fields(row, (key,), label)
+        value = row[key]
+        require(text(value), label + ': empty identifier')
+        require(value not in result, label + ': duplicate identifier ' + value)
+        result[value] = row
+    return result
+
+def load(path):
+    try:
+        return json.loads(Path(path).read_text(encoding='utf-8-sig'))
+    except (OSError, ValueError) as exc:
+        raise RecordError(str(path) + ': ' + str(exc)) from exc
+
+def resolved(path, base):
+    require(text(path), 'Evidence path is empty')
+    result = Path(path)
+    return result if result.is_absolute() else Path(base) / result
+
+def file_digest(path):
+    h = hashlib.sha256()
+    with path.open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+def verify_file(row, base, image=False):
+    fields(row, ('path', 'sha256'), 'file evidence')
+    require(isinstance(row['sha256'], str) and re.fullmatch('[a-f0-9]{64}', row['sha256']), 'Invalid SHA-256 evidence')
+    path = resolved(row['path'], base)
+    require(path.is_file(), 'Evidence file missing: ' + str(path))
+    require(file_digest(path) == row['sha256'], 'Evidence hash mismatch: ' + str(path))
+    if image:
+        try:
+            from PIL import Image
+        except ImportError as exc:
+            raise RecordError('Pillow is required for real image/pixel evidence; use a Python runtime containing Pillow') from exc
+        try:
+            with Image.open(path) as im:
+                im.verify()
+            with Image.open(path) as im:
+                im.load()
+        except (OSError, ValueError) as exc:
+            raise RecordError('Image cannot be decoded: ' + str(path)) from exc
+    return path
+
+def region_boxes(regions, size, count=3, layout=None):
+    require(isinstance(regions, list) and len(regions) == count, 'Expected %s confirmed face regions' % count)
+    boxes = []
+    for region in regions:
+        require(isinstance(region, list) and len(region) == 4 and all(type(n) is int for n in region), 'Invalid face region')
+        x, y, w, h = region
+        require(x >= 0 and y >= 0 and w > 0 and h > 0 and x + w <= size[0] and y + h <= size[1], 'Face region outside image')
+        box = (x, y, x + w, y + h)
+        require(all(box[2] <= b[0] or b[2] <= box[0] or box[3] <= b[1] or b[3] <= box[1] for b in boxes), 'Face regions must not overlap')
+        boxes.append(box)
+    if layout == 'five_view':
+        for index, box in enumerate(boxes):
+            require(box[0] >= size[0] * 2 / 3 - 1, 'Five-view face region must be in right column')
+            require((index == 0 and box[3] <= size[1] / 2 + 1) or
+                    (index == 1 and box[1] >= size[1] / 2 - 1),
+                    'Five-view face regions must be ordered upper front, lower 45-degree')
+    return boxes
+
+
+def board_dimensions(layout, size):
+    require(layout in {'five_view', 'seven_view'}, 'Unknown character board layout')
+    width, height = size
+    if layout == 'five_view':
+        require(width > height and abs(width / height - 16 / 9) <= 0.01,
+                'Five-view character board must be landscape 16:9')
+    else:
+        require(width == height, 'Legacy seven_view character board must be square')
+
+def applicable_checks(record):
+    names = {'script_fidelity', 'project_aesthetics', 'asset_layout', 'reference_isolation'}
+    if record['has_people']:
+        names.update(('cast_distinction', 'identity_consistency'))
+        if record['stage'] not in {'design', 'casting', 'identity'}:
+            names.update(('costume_design', 'costume_structure', 'grooming'))
+    if record['asset_kind'] in {'scene', 'opening_reference'}:
+        names.add('scene_spatial_consistency')
+    if record['pixel_copy_required']:
+        names.add('pixel_identity_copy')
+    return names
+
+def validate_quality(record, base):
+    required = ('schema_version', 'project_id', 'asset_id', 'asset_kind', 'stage', 'bindings', 'reference_ids',
+                'has_people', 'inspection_level', 'text_status', 'images', 'videos', 'checks',
+                'pixel_copy_required', 'pixel_copy', 'media_status', 'inspection_note', 'passed')
+    fields(record, required, 'quality record')
+    require(record['schema_version'] == VERSION, 'Legacy quality record: migrate with actual evidence before V2 validation')
+    require(set(record) == set(required), 'Unknown quality fields; V1 scores do not establish V2 approval')
+    require(all(text(record[k]) for k in ('project_id', 'asset_id', 'inspection_note')), 'Quality identifiers/inspection note must be nonempty')
+    require(record['asset_kind'] in KINDS and record['stage'] in STAGES, 'Unknown asset kind or production stage')
+    require(record['inspection_level'] in {'text', 'image', 'video'}, 'Unknown inspection level')
+    require(record['text_status'] in {'pending', 'pass', 'fail'}, 'Unknown text status')
+    require(type(record['has_people']) is bool and type(record['passed']) is bool and type(record['pixel_copy_required']) is bool, 'Boolean quality flags required')
+    if record['asset_kind'] in {'character', 'extras'}:
+        require(record['has_people'], 'Character/extras cannot bypass checks using has_people=false')
+    if record['asset_kind'] in {'scene', 'prop'}:
+        require(not record['has_people'], 'Scene/prop assets cannot contain people')
+    if record['asset_kind'] == 'character':
+        require(record['stage'] in {'design', 'casting', 'costume', 'identity', 'five_view', 'seven_view'}, 'Character stage mismatch')
+    for kind, stage in [('extras', 'extras'), ('scene', 'scene'), ('prop', 'prop'), ('opening_reference', 'opening_reference')]:
+        if record['asset_kind'] == kind:
+            require(record['stage'] in {'design', stage}, 'Asset stage mismatch: ' + kind)
+    bindings = array(record['bindings'], 'quality bindings')
+    for binding in bindings:
+        fields(binding, BINDING_KEYS, 'quality binding')
+    if record['has_people']:
+        require(bool(bindings), 'People require explicit identity bindings')
+    else:
+        require(not bindings, 'No-person asset has identity bindings')
+    refs = array(record['reference_ids'], 'quality reference_ids')
+    require(all(text(r) for r in refs) and len(refs) == len(set(refs)), 'Invalid/duplicate quality reference IDs')
+    images = unique_rows(record['images'], 'image_id', 'image evidence')
+    videos = unique_rows(record['videos'], 'video_id', 'video evidence')
+    image_paths = {key: verify_file(value, base, image=True) for key, value in images.items()}
+    for row in videos.values():
+        verify_file(row, base)
+    require(isinstance(record['checks'], dict) and set(record['checks']) == set(CHECKS), 'Quality check set is incomplete or unknown')
+    applicable = applicable_checks(record)
+    for name, check in record['checks'].items():
+        fields(check, ('status', 'note', 'image_ids'), 'check ' + name)
+        require(check['status'] in {'pending', 'pass', 'fail', 'na'} and text(check['note']), 'Check status and observation/reason required: ' + name)
+        ids = array(check['image_ids'], name + ' image_ids')
+        require(all(i in images for i in ids), 'Unknown image evidence in ' + name)
+        require(len(ids) == len(set(ids)), 'Duplicate image evidence in ' + name)
+        if name not in applicable:
+            require(check['status'] == 'na', 'Inapplicable check must be na with reason: ' + name)
+        else:
+            require(check['status'] != 'na', 'Applicable check cannot be bypassed: ' + name)
+        if check['status'] == 'pass':
+            require(bool(ids) and record['inspection_level'] != 'text', 'Image check cannot pass without image inspection: ' + name)
+    if record['pixel_copy_required']:
+        require(record['asset_kind'] == 'character' and record['stage'] in {'five_view', 'seven_view'}, 'Pixel-copy gate only applies to character wardrobe boards')
+        pixel = record['pixel_copy']
+        fields(pixel, ('source_image_id', 'target_image_id', 'regions'), 'pixel evidence')
+        require(pixel['source_image_id'] in images and pixel['target_image_id'] in images, 'Pixel source/target evidence missing')
+        require(pixel['source_image_id'] != pixel['target_image_id'], 'Pixel source and target must be separate evidence entries')
+        regions = array(pixel['regions'], 'pixel regions')
+        require(len(regions) == (2 if record['stage'] == 'five_view' else 3), 'Face-region count does not match board layout')
+        if record['checks']['pixel_identity_copy']['status'] == 'pass':
+            from PIL import Image
+            with Image.open(image_paths[pixel['source_image_id']]) as src, Image.open(image_paths[pixel['target_image_id']]) as dst:
+                src.load(); dst.load()
+                require(src.mode == dst.mode and src.size == dst.size, 'Pixel-copy images have different mode/size')
+                board_dimensions(record['stage'], src.size)
+                for box in region_boxes(regions, src.size, 2 if record['stage'] == 'five_view' else 3, record['stage']):
+                    require(src.crop(box).tobytes() == dst.crop(box).tobytes(), 'Face region pixels differ from identity master')
+    else:
+        require(record['pixel_copy'] is None, 'Unexpected pixel-copy evidence on a non-copy task')
+    if record['inspection_level'] == 'text':
+        require(not record['passed'], 'Text-only record cannot claim an image pass')
+    if record['passed']:
+        require(record['inspection_level'] in {'image', 'video'} and bool(images), 'Image evidence required for passed record')
+        require(record['text_status'] == 'pass', 'Text checks must pass before image pass')
+        require(all(record['checks'][name]['status'] == 'pass' for name in applicable), 'Unresolved applicable quality checks')
+    require(record['media_status'] in {'MEDIA_CONTINUITY_UNVERIFIED', 'MEDIA_CONTINUITY_VERIFIED'}, 'Unknown media status')
+    if record['media_status'] == 'MEDIA_CONTINUITY_VERIFIED':
+        require(record['inspection_level'] == 'video' and bool(videos) and record['passed'], 'Video continuity cannot be claimed from still images')
+    return {'asset_id': record['asset_id'], 'record_status': 'RECORD_VALID', 'image_passed': record['passed'], 'media_status': record['media_status']}
+
+def validate_manifest(record, base):
+    required = ('schema_version', 'project_id', 'project', 'visual_bible_version', 'style', 'characters', 'costumes', 'references', 'cast_review', 'assets', 'extras', 'scenes', 'opening_references', 'pending_confirmations')
+    fields(record, required, 'manifest')
+    require(record['schema_version'] == VERSION, 'Legacy manifest: preserve original and migrate explicitly')
+    require(all(text(record[k]) for k in ('project_id', 'project', 'visual_bible_version')), 'Manifest identifiers required')
+    style = record['style']
+    fields(style, ('medium', 'confirmed', 'confirmation_basis', 'aesthetic_statement'), 'project style')
+    require(style['medium'] in {'live_action', '3d', '2d'} and type(style['confirmed']) is bool and text(style['aesthetic_statement']), 'Invalid project style')
+    if style['confirmed']:
+        require(text(style['confirmation_basis']), 'Style confirmation needs an existing user instruction/confirmation basis')
+    chars = unique_rows(record['characters'], 'character_id', 'characters')
+    costumes = unique_rows(record['costumes'], 'costume_id', 'costumes')
+    refs = unique_rows(record['references'], 'reference_id', 'references')
+    assets = unique_rows(record['assets'], 'asset_id', 'assets')
+    for name in ('extras', 'scenes', 'opening_references', 'pending_confirmations'):
+        array(record[name], name)
+    review = record['cast_review']
+    fields(review, ('status', 'note', 'intentional_similarity'), 'cast review')
+    require(review['status'] in {'pending', 'pass', 'fail'} and text(review['note']), 'Invalid cast review')
+    exceptions = array(review['intentional_similarity'], 'similarity exceptions')
+    for ex in exceptions:
+        fields(ex, ('character_ids', 'reason', 'source_evidence'), 'similarity exception')
+        require(len(ex['character_ids']) >= 2 and all(i in chars for i in ex['character_ids']) and text(ex['reason']) and bool(ex['source_evidence']), 'Similarity exception lacks known people/explicit basis')
+    for cid, char in chars.items():
+        fields(char, ('story_character_id', 'canonical_name', 'identity_id', 'age_stage', 'identity_version', 'hair_versions', 'role_tier', 'source_evidence', 'face_design', 'body_design', 'wardrobe_signature', 'distinguishing_from', 'identity_link_reason', 'identity_status', 'identity_master', 'approval_basis'), 'character ' + cid)
+        require(all(text(char[k]) for k in ('story_character_id', 'canonical_name', 'identity_id', 'age_stage', 'identity_version', 'body_design', 'wardrobe_signature')), 'Incomplete character identity/design: ' + cid)
+        require(bool(char['source_evidence']) and bool(char['hair_versions']), 'Character source/hair version required: ' + cid)
+        fields(char['face_design'], ('shape', 'bone_structure', 'eyes_brows', 'nose_mouth', 'age_texture', 'stable_features'), 'face design')
+        require(all(text(char['face_design'][k]) for k in ('shape', 'bone_structure', 'eyes_brows', 'nose_mouth', 'age_texture')) and bool(char['face_design']['stable_features']), 'Face design is incomplete')
+        for diff in char['distinguishing_from']:
+            require(diff.get('character_id') in chars and diff['character_id'] != cid and text(diff.get('differences')), 'Invalid cast comparison target')
+        if char['identity_status'] == 'approved':
+            require(text(char['approval_basis']) and char['identity_master'] is not None, 'Approved identity needs real master and selection basis')
+            fields(char['identity_master'], ('hair_version', 'face_regions'), 'identity master')
+            require(char['identity_master']['hair_version'] in char['hair_versions'], 'Identity master has an unknown hair version')
+            master_layout = char['identity_master'].get('board_layout', 'seven_view')
+            require(master_layout in {'five_view', 'seven_view'}, 'Unknown identity master board layout')
+            master_path = verify_file(char['identity_master'], base, image=True)
+            from PIL import Image
+            with Image.open(master_path) as im:
+                if master_layout == 'five_view':
+                    board_dimensions(master_layout, im.size)
+                region_boxes(char['identity_master']['face_regions'], im.size, 2 if master_layout == 'five_view' else 3, master_layout)
+        else:
+            require(char['identity_status'] == 'draft', 'Unknown identity status')
+    values = list(chars.values())
+    for i, a in enumerate(values):
+        for b in values[i + 1:]:
+            if a['identity_id'] == b['identity_id'] and a['story_character_id'] != b['story_character_id']:
+                require(text(a['identity_link_reason']) and text(b['identity_link_reason']), 'Different story roles share one identity without an intentional mapping')
+    for costume in costumes.values():
+        fields(costume, ('canonical_name', 'identity_id', 'age_stage', 'identity_version', 'hair_version', 'design', 'source_evidence', 'status', 'approval_basis'), 'costume')
+        require(any(c['identity_id'] == costume['identity_id'] and c['age_stage'] == costume['age_stage'] and c['identity_version'] == costume['identity_version'] and costume['hair_version'] in c['hair_versions'] for c in values), 'Costume identity/age/hair/version has no matching character')
+        names = ('silhouette', 'proportion', 'layers', 'colors', 'materials', 'focal_point', 'shoes_accessories', 'wear', 'occasion', 'grooming')
+        fields(costume['design'], names, 'costume design')
+        require(all(text(costume['design'][k]) for k in names), 'Costume has unresolved empty design decisions')
+        require(costume['status'] in {'draft', 'approved'}, 'Unknown costume status')
+        if costume['status'] == 'approved':
+            require(text(costume['approval_basis']), 'Costume selection basis missing')
+    names = set()
+    final_count = 0
+    exported_dirs = {}
+    for aid, asset in assets.items():
+        fields(asset, ('canonical_name', 'asset_kind', 'stage', 'bindings', 'reference_ids', 'pixel_copy_required', 'status', 'export_name', 'quality_record', 'approval_basis', 'final_image'), 'asset ' + aid)
+        require(asset['asset_kind'] in KINDS and asset['stage'] in STAGES and asset['status'] in STATES, 'Unknown asset type/stage/status')
+        require(type(asset['pixel_copy_required']) is bool, 'Asset pixel-copy flag must be boolean')
+        if asset['pixel_copy_required']:
+            require(asset['asset_kind'] == 'character' and asset['stage'] in {'five_view', 'seven_view'}, 'Unexpected asset pixel-copy flag')
+        prefix = '角色-' if asset['asset_kind'] in {'character', 'extras'} else '道具-' if asset['asset_kind'] == 'prop' else '场景-'
+        require(text(asset['canonical_name']) and not re.search(r'[A-Za-z][A-Za-z0-9_-]*$', asset['canonical_name'].strip()),
+                'ASSET_ENGLISH_SUFFIX_FORBIDDEN: ' + aid)
+        expected = prefix + asset['canonical_name'] + '.png'
+        require(asset['export_name'] == expected and not re.search(r'[\\/:*?"<>|\x00-\x1f]', expected), 'Authoritative export name changed or unsafe: ' + aid)
+        require(expected.casefold() not in names, 'Windows filename collision: ' + expected)
+        names.add(expected.casefold())
+        bindings = array(asset['bindings'], 'asset bindings')
+        if asset['asset_kind'] in {'character', 'extras'}:
+            require(bool(bindings), 'People asset lacks explicit identity bindings')
+        if asset['asset_kind'] in {'scene', 'prop'}:
+            require(not bindings, 'Scene/prop has unexpected people bindings')
+        for binding in bindings:
+            fields(binding, BINDING_KEYS, 'asset identity binding')
+            require(binding['character_id'] in chars, 'Unknown bound character')
+            char = chars[binding['character_id']]
+            require(all(binding[k] == char[k] for k in ('identity_id', 'age_stage', 'identity_version')) and binding['hair_version'] in char['hair_versions'], 'Character identity/age/version/hair binding mismatch')
+            if binding['costume_id'] is not None:
+                require(binding['costume_id'] in costumes, 'Unknown costume')
+                costume = costumes[binding['costume_id']]
+                require(all(costume[k] == binding[k] for k in ('identity_id', 'age_stage', 'identity_version', 'hair_version')), 'Cross-person or wrong-version costume binding')
+            if asset['status'] in READY and asset['stage'] in {'five_view', 'seven_view', 'opening_reference'}:
+                require(char['identity_status'] == 'approved', 'Formal generation requires a selected identity master')
+                require(char['identity_master']['hair_version'] == binding['hair_version'], 'Formal generation uses a different-hair identity master')
+                if asset['stage'] in {'five_view', 'seven_view'}:
+                    require(char['identity_master'].get('board_layout', 'seven_view') == asset['stage'], 'Identity master layout differs from asset; explicitly migrate and review first')
+                require(binding['costume_id'] is not None and costumes[binding['costume_id']]['status'] == 'approved', 'Formal generation requires a decided costume')
+        for rid in array(asset['reference_ids'], 'asset references'):
+            require(rid in refs, 'Unknown reference: ' + str(rid))
+            ref = refs[rid]
+            fields(ref, ('role', 'path', 'identity_id', 'age_stage', 'identity_version', 'hair_version', 'contains_face', 'face_policy', 'scope_note'), 'reference')
+            require(ref['role'] in {'identity', 'costume', 'style', 'layout', 'relation', 'scene', 'opening'} and text(ref['scope_note']), 'Invalid reference scope')
+            if ref['role'] == 'identity':
+                require(any(all(ref[k] == b[k] for k in ('identity_id', 'age_stage', 'identity_version', 'hair_version')) for b in bindings), 'Foreign/wrong-age/wrong-hair identity reference leaked into task')
+                require(ref['face_policy'] == 'identity_only', 'Identity reference has invalid face policy')
+            elif ref['role'] in {'costume', 'style', 'layout'} and ref['contains_face']:
+                require(ref['face_policy'] == 'excluded', 'Unexcluded foreign face in clothing/style/layout reference')
+            elif ref['role'] == 'relation':
+                own = {b['identity_id'] for b in bindings}
+                known_relation = ref['identity_id'] in own or any(any(chars[c]['identity_id'] == ref['identity_id'] for c in ex['character_ids']) and any(b['character_id'] in ex['character_ids'] for b in bindings) for ex in exceptions)
+                require(known_relation, 'Relation reference lacks recorded identity/kinship basis')
+            if asset['status'] in READY:
+                require(resolved(ref['path'], base).is_file(), 'Actual reference file missing: ' + rid)
+        if asset['status'] in READY:
+            require(style['confirmed'], 'Generation claimed before medium/style confirmation')
+        if asset['status'] in FINAL:
+            require(text(asset['approval_basis']) and text(asset['quality_record']) and asset['final_image'] is not None, 'Approved/exported asset lacks selection or quality evidence')
+            final_path = verify_file(asset['final_image'], base, image=True)
+            with __import__('PIL.Image', fromlist=['Image']).open(final_path) as im:
+                require(im.format == 'PNG', 'Final PNG filename does not contain PNG data')
+                if asset['asset_kind'] == 'character':
+                    board_dimensions(asset['stage'], im.size)
+            require(final_path.name == expected, 'Final file name differs from canonical export name')
+            qpath = resolved(asset['quality_record'], base)
+            quality = load(qpath)
+            validate_quality(quality, qpath.parent)
+            require(quality['project_id'] == record['project_id'] and quality['asset_id'] == aid and quality['asset_kind'] == asset['asset_kind'] and quality['stage'] == asset['stage'], 'Quality record target mismatch')
+            require(quality['bindings'] == bindings and quality['reference_ids'] == asset['reference_ids'], 'Quality record is for different identity/costume/reference inputs')
+            require(quality['pixel_copy_required'] == asset['pixel_copy_required'], 'Quality record bypasses the asset pixel-copy requirement')
+            require(quality['passed'], 'Pending/failed image review cannot be released')
+            require(any(resolved(i['path'], qpath.parent).resolve() == final_path.resolve() and i['sha256'] == asset['final_image']['sha256'] for i in quality['images']), 'Final image is absent from actual review evidence')
+            if bindings:
+                require(review['status'] == 'pass', 'People assets require a recorded project cast comparison')
+            if asset['asset_kind'] == 'character':
+                require(len(bindings) == 1, 'Single-character board must bind exactly one identity')
+                master = chars[bindings[0]['character_id']]['identity_master']
+                if asset['final_image']['sha256'] != master['sha256']:
+                    require(quality['pixel_copy_required'], 'A different board under an existing identity master requires actual face-region verification')
+            if quality['pixel_copy_required']:
+                source_id = quality['pixel_copy']['source_image_id']
+                source = next(i for i in quality['images'] if i['image_id'] == source_id)
+                master = chars[bindings[0]['character_id']]['identity_master']
+                require(source['sha256'] == master['sha256'], 'Pixel-copy source is not the bound identity master')
+                require(quality['pixel_copy']['regions'] == master['face_regions'], 'Pixel-copy regions differ from confirmed master face regions')
+                target = next(i for i in quality['images'] if i['image_id'] == quality['pixel_copy']['target_image_id'])
+                require(target['sha256'] == asset['final_image']['sha256'] and resolved(target['path'], qpath.parent).resolve() == final_path.resolve(), 'Pixel-copy target is not the reviewed final image')
+            if asset['status'] == 'exported':
+                exported_dirs.setdefault(final_path.parent.resolve(), set()).add(final_path.name.casefold())
+            final_count += 1
+    for directory, filenames in exported_dirs.items():
+        entries = list(directory.iterdir())
+        require(all(p.is_file() and p.suffix.lower() == '.png' for p in entries), 'Export directory must be flat and image-only')
+        require({p.name.casefold() for p in entries} == filenames, 'Unregistered or missing files in export directory')
+    return {'project_id': record['project_id'], 'record_status': 'RECORD_VALID', 'assets': len(assets), 'released_assets_checked': final_count}
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--manifest', type=Path)
+    parser.add_argument('--quality', type=Path, action='append', default=[])
+    args = parser.parse_args(argv)
+    if not args.manifest and not args.quality:
+        parser.error('Provide --manifest and/or --quality')
+    try:
+        results = []
+        if args.manifest:
+            results.append(validate_manifest(load(args.manifest), args.manifest.parent))
+        for path in args.quality:
+            results.append(validate_quality(load(path), path.parent))
+        print(json.dumps({'status': 'RECORD_VALID', 'results': results, 'scope': 'Recorded invariants/files only; no automatic aesthetic or video-continuity judgment'}, ensure_ascii=False, indent=2))
+        return 0
+    except (RecordError, OSError, ValueError, KeyError, TypeError, ImportError) as exc:
+        print(json.dumps({'status': 'INVALID', 'error': str(exc)}, ensure_ascii=False), file=sys.stderr)
+        return 1
+
+if __name__ == '__main__':
+    raise SystemExit(main())

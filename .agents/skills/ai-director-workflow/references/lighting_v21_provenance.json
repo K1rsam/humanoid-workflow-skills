@@ -1,0 +1,68 @@
+{
+  "来源压缩包": "E:\\飞书\\二代完整流程_ZCode_含生图MCP_20261027_v21.zip",
+  "文件": [
+    {
+      "说明": "逐镜光影设计",
+      "源文件": "skills/codex-prompts/references/shot-lighting-v1.md",
+      "字节数": 12386,
+      "sha256": "b9ac1462ed0d4d6ee11a1484c15910b8ad339a83503d1193f9b6176420290bf5"
+    },
+    {
+      "说明": "真人暖调与成像",
+      "源文件": "skills/codex-prompts/references/live-action.md",
+      "字节数": 5727,
+      "sha256": "ab553e485be9a0fcda6856a44499925923043e3a3c561c17a9f4f92f00f49544"
+    },
+    {
+      "说明": "3D成像与表演幅度",
+      "源文件": "skills/codex-prompts/references/3d.md",
+      "字节数": 10542,
+      "sha256": "901d41c0e738427c3d76815a6564ad754fa2b40ff1c483e7ad39a3478d3422e7"
+    },
+    {
+      "说明": "真人与3D共用画风",
+      "源文件": "skills/auto-flow-v2/references/visual-style.md",
+      "字节数": 11318,
+      "sha256": "c9286c19c4b55d6fe0c33fb2eb5149e9570ccd19df3c0cdbe27c95f5709a2229"
+    },
+    {
+      "说明": "光影材质环境与成像",
+      "源文件": "skills/codex-prompts/references/library/lighting-materials.md",
+      "字节数": 5179,
+      "sha256": "bbf2f6514cba451ee1bdd9b8371241c2188133de8c257cfe264f7b9fae4c9e53"
+    },
+    {
+      "说明": "真人眼部受光",
+      "源文件": "skills/codex-prompts/references/eye-lighting-live-action-v1.md",
+      "字节数": 6346,
+      "sha256": "636c7333673046b9ea1e8f9e177c9c2cd5a5176983bfeac6fa1d6c5fbf8a7404"
+    },
+    {
+      "说明": "3D自然眼部受光",
+      "源文件": "skills/codex-prompts/references/eye-lighting-natural-v1.md",
+      "字节数": 5948,
+      "sha256": "e104bd8493e3733a8b1f4501a07b049e2ef908d01622434e94ef4180952f5b7e"
+    },
+    {
+      "说明": "人物与场景道具素材质感",
+      "源文件": "skills/auto-flow-v2-asset-prompts/references/visual-asset-method.md",
+      "字节数": 18318,
+      "sha256": "2807af8e478b28898e7f53ca2c8a1c1ed7c00ab4dfc865a28f3ac2f4fe046840"
+    },
+    {
+      "说明": "画面氛围与质感母版",
+      "源文件": "skills/codex-prompts/templates/director-atmosphere-v1.md",
+      "字节数": 1274,
+      "sha256": "bc516508001ce5843b6e34f84423336bd802d8deeeaa5c53bc4382240ac5a8a3"
+    },
+    {
+      "说明": "当前导演格式与光影位置",
+      "源文件": "skills/codex-prompts/references/director-format-v1.md",
+      "字节数": 31655,
+      "sha256": "d181a947aca9ca20569ad51fe57aef9f9f6b11038389d4c3318f1e58ce7f68b3"
+    }
+  ],
+  "采用包": "D:\\codex\\2026-10-29\\du\\outputs\\光影与画面质感提示词包_工作流v21.zip",
+  "采用包sha256": "9325a20d6831b5ae4f9f144dd4ffd0d6b2a5c4bc6a0f4c829fe6eec5e3b44852",
+  "实施范围": "AI导演光影与画面质感替换；原模板、字段和镜头时长规则保持；未安装或启动二代流程"
+}

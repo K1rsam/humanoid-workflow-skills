@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "reaction_impact_ledger_v2_20_9.schema.json",
+  "title": "V2.20.9 Dialogue Impact and Action Reaction Ledger",
+  "type": "object",
+  "required": ["workflow_version", "cards"],
+  "properties": {
+    "workflow_version": {"const": "2.20.9"},
+    "cards": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["status"],
+        "properties": {
+          "status": {"enum": ["ACTIVE", "SKIP"]},
+          "skip_reason": {"type": "string"},
+          "physical_presence": {"type": "array", "items": {"type": "string"}},
+          "impact_claims": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "claim_id", "source_shot", "audio_owner", "reaction_requirement",
+                "reaction_owner", "coverage_shots", "reaction_trigger", "stimulus_appraisal"
+              ],
+              "properties": {
+                "claim_id": {"type": "string"},
+                "source_shot": {"type": "integer", "minimum": 1},
+                "audio_owner": {"type": "string"},
+                "direct_addressee": {"type": "string"},
+                "dramatic_target": {"type": "string"},
+                "action_target": {"type": "string"},
+                "dramatic_counterparty": {"type": "string"},
+                "authorized_secondary_reactions": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["owner", "evidence"],
+                    "properties": {
+                      "owner": {"type": "string"},
+                      "evidence": {"type": "string", "minLength": 1}
+                    }
+                  }
+                },
+                "reaction_requirement": {"enum": ["REQUIRED", "OPTIONAL", "FORBIDDEN"]},
+                "reaction_owner": {"type": "string"},
+                "coverage_shots": {"type": "array", "items": {"type": "integer", "minimum": 1}},
+                "reaction_trigger": {"type": "string"},
+                "reaction_timing": {"enum": ["IMPACT", "HELD", "PRE_REPLY", "POST_LINE", "ACTION_IMPACT"]},
+                "stimulus_appraisal": {
+                  "type": "object",
+                  "required": ["perceived_stakes", "knowledge_state", "response_mode"],
+                  "properties": {
+                    "perceived_stakes": {"type": "string"},
+                    "knowledge_state": {"type": "string"},
+                    "response_mode": {"type": "string"}
+                  }
+                },
+                "required_visible_cues": {"type": "array", "items": {"type": "string"}},
+                "forbidden_visible_cues": {"type": "array", "items": {"type": "string"}},
+                "minimum_visible_cue_count": {"type": "integer", "minimum": 0}
+              }
+            }
+          },
+          "preline_action_chains": {"type": "array", "items": {"type": "object"}},
+          "action_events": {"type": "array", "items": {"type": "object"}},
+          "command_lines": {"type": "array", "items": {"type": "object"}},
+          "reaction_budgets": {"type": "array", "items": {"type": "object"}}
+        },
+        "allOf": [
+          {
+            "if": {"properties": {"status": {"const": "ACTIVE"}}},
+            "then": {"required": ["physical_presence"]}
+          },
+          {
+            "if": {"properties": {"status": {"const": "SKIP"}}},
+            "then": {"required": ["skip_reason"]}
+          }
+        ]
+      }
+    }
+  }
+}

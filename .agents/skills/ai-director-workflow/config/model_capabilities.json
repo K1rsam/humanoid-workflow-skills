@@ -1,0 +1,19 @@
+{
+  "schema_version": "2.17.0",
+  "models": {
+    "Seedance 2.0": {
+      "max_card_duration_seconds": 15,
+      "default_container_seconds": 15
+    },
+    "Seedance 2.5": {
+      "max_card_duration_seconds": 30,
+      "default_container_seconds": 30
+    }
+  },
+  "container_sources": [
+    "USER_EXPLICIT",
+    "MODEL_DEFAULT",
+    "PROJECT_DEFAULT",
+    "LEGACY_INHERITED"
+  ]
+}

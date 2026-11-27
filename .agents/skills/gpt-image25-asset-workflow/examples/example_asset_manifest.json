@@ -1,0 +1,208 @@
+{
+  "schema_version": "2.0.0",
+  "project_id": "EXAMPLE_ONLY",
+  "project": "虚构选角与服装设计示例",
+  "visual_bible_version": "draft-v1",
+  "style": {
+    "medium": "live_action",
+    "confirmed": false,
+    "confirmation_basis": null,
+    "aesthetic_statement": "示例：生活质感与清楚剪裁；未经真实项目确认"
+  },
+  "characters": [
+    {
+      "character_id": "CHAR_001_ADULT",
+      "story_character_id": "ROLE_001",
+      "canonical_name": "林川默认状态",
+      "identity_id": "PERSON_001",
+      "age_stage": "adult",
+      "identity_version": "v1.0",
+      "hair_versions": [
+        "HAIR01"
+      ],
+      "role_tier": "core",
+      "source_evidence": [
+        {
+          "type": "design_decision",
+          "locator": "虚构示例，无真实剧本",
+          "detail": "用于展示选角差异设计，不是正式成图"
+        }
+      ],
+      "face_design": {
+        "shape": "偏长卵形轮廓",
+        "bone_structure": "颧部平缓、下颌略收",
+        "eyes_brows": "舒展偏直眉与较长眼裂",
+        "nose_mouth": "克制的鼻唇比例",
+        "age_texture": "真实三十岁上下皮肤，待项目确定",
+        "stable_features": [
+          "偏长卵形轮廓",
+          "舒展偏直眉与较长眼裂"
+        ]
+      },
+      "body_design": "中等肩宽，精瘦自然站姿",
+      "wardrobe_signature": "纵向线条、适度松量与低光泽材料",
+      "distinguishing_from": [
+        {
+          "character_id": "CHAR_002_ADULT",
+          "differences": "长卵形与短方圆、下颌宽度、眉眼和鼻唇组合分别试图对照"
+        }
+      ],
+      "identity_link_reason": null,
+      "identity_status": "draft",
+      "identity_master": null,
+      "approval_basis": null
+    },
+    {
+      "character_id": "CHAR_002_ADULT",
+      "story_character_id": "ROLE_002",
+      "canonical_name": "周竞默认状态",
+      "identity_id": "PERSON_002",
+      "age_stage": "adult",
+      "identity_version": "v1.0",
+      "hair_versions": [
+        "HAIR01"
+      ],
+      "role_tier": "core",
+      "source_evidence": [
+        {
+          "type": "design_decision",
+          "locator": "虚构示例，无真实剧本",
+          "detail": "用于展示选角差异设计，不是正式成图"
+        }
+      ],
+      "face_design": {
+        "shape": "较短方圆轮廓",
+        "bone_structure": "颊部饱满，保留下颌宽度",
+        "eyes_brows": "眉眼间距较开",
+        "nose_mouth": "较饱满唇形",
+        "age_texture": "真实三十岁上下皮肤，待项目确定",
+        "stable_features": [
+          "较短方圆轮廓",
+          "眉眼间距较开"
+        ]
+      },
+      "body_design": "肩背较厚，重心稳",
+      "wardrobe_signature": "短外套、清楚肩线与厚薄材料对比",
+      "distinguishing_from": [
+        {
+          "character_id": "CHAR_001_ADULT",
+          "differences": "短方圆与偏长轮廓、颊部与眼口比例有设计差异，实际效果待检查"
+        }
+      ],
+      "identity_link_reason": null,
+      "identity_status": "draft",
+      "identity_master": null,
+      "approval_basis": null
+    },
+    {
+      "character_id": "CHAR_003_ADULT",
+      "story_character_id": "ROLE_003",
+      "canonical_name": "许澄默认状态",
+      "identity_id": "PERSON_003",
+      "age_stage": "adult",
+      "identity_version": "v1.0",
+      "hair_versions": [
+        "HAIR01"
+      ],
+      "role_tier": "core",
+      "source_evidence": [
+        {
+          "type": "design_decision",
+          "locator": "虚构示例，无真实剧本",
+          "detail": "用于展示选角差异设计，不是正式成图"
+        }
+      ],
+      "face_design": {
+        "shape": "椭圆偏宽轮廓",
+        "bone_structure": "颧部转折与圆收下巴",
+        "eyes_brows": "较清楚眉弓和眼窝",
+        "nose_mouth": "鼻唇过渡自然",
+        "age_texture": "真实三十岁上下皮肤，待项目确定",
+        "stable_features": [
+          "椭圆偏宽轮廓",
+          "较清楚眉弓和眼窝"
+        ]
+      },
+      "body_design": "修长但真实比例",
+      "wardrobe_signature": "柔和层次与局部细织纹",
+      "distinguishing_from": [
+        {
+          "character_id": "CHAR_001_ADULT",
+          "differences": "较宽轮廓与颧部转折、眉弓眼窝和圆下巴，待试图确认"
+        }
+      ],
+      "identity_link_reason": null,
+      "identity_status": "draft",
+      "identity_master": null,
+      "approval_basis": null
+    }
+  ],
+  "costumes": [
+    {
+      "costume_id": "LOOK_001",
+      "canonical_name": "林川默认状态",
+      "identity_id": "PERSON_001",
+      "age_stage": "adult",
+      "identity_version": "v1.0",
+      "hair_version": "HAIR01",
+      "design": {
+        "silhouette": "石墨蓝半结构单排两粒扣外套，自然肩，适度松量",
+        "proportion": "衣长至臀部上段，中腰直筒裤，薄底圆头鞋",
+        "layers": "雾白小方领衬衫，领口开放一粒扣；外穿石墨蓝外套",
+        "colors": "石墨蓝大面积、雾白窄领口、深灰长裤、黑鞋",
+        "materials": "低光泽细斜纹羊毛混纺，薄而不透棉衬衫，适中垂坠长裤",
+        "focal_point": "纵向开襟和浅色窄领口，少饰品",
+        "shoes_accessories": "黑色圆头薄底皮鞋，无额外明显首饰",
+        "wear": "合身整洁，实际场合待项目落实",
+        "occasion": "虚构示例的都市工作场合，不代表真实剧情",
+        "grooming": "基础短发，年龄适当妆容，保留面貌"
+      },
+      "source_evidence": [
+        {
+          "type": "design_decision",
+          "locator": "example_character_output.md",
+          "detail": "完整服装方案的虚构示范"
+        }
+      ],
+      "status": "draft",
+      "approval_basis": null
+    }
+  ],
+  "references": [],
+  "cast_review": {
+    "status": "pending",
+    "note": "只有文字设计，尚未生成或检查图片",
+    "intentional_similarity": []
+  },
+  "assets": [
+    {
+      "asset_id": "ASSET_001",
+      "canonical_name": "林川默认状态",
+      "asset_kind": "character",
+      "stage": "five_view",
+      "bindings": [
+        {
+          "character_id": "CHAR_001_ADULT",
+          "identity_id": "PERSON_001",
+          "age_stage": "adult",
+          "identity_version": "v1.0",
+          "hair_version": "HAIR01",
+          "costume_id": "LOOK_001"
+        }
+      ],
+      "reference_ids": [],
+      "pixel_copy_required": false,
+      "status": "designed",
+      "export_name": "角色-林川默认状态.png",
+      "quality_record": "example_character_review.json",
+      "approval_basis": null,
+      "final_image": null
+    }
+  ],
+  "extras": [],
+  "scenes": [],
+  "opening_references": [],
+  "pending_confirmations": [
+    "媒介、审美与设计为虚构说明，尚无实际图片或批准"
+  ]
+}

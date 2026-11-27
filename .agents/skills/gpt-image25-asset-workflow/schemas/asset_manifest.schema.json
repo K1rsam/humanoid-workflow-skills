@@ -1,0 +1,854 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "2.0.0"
+    },
+    "project_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "project": {
+      "type": "string",
+      "minLength": 1
+    },
+    "visual_bible_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "style": {
+      "type": "object",
+      "properties": {
+        "medium": {
+          "enum": [
+            "live_action",
+            "3d",
+            "2d"
+          ]
+        },
+        "confirmed": {
+          "type": "boolean"
+        },
+        "confirmation_basis": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "aesthetic_statement": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "medium",
+        "confirmed",
+        "confirmation_basis",
+        "aesthetic_statement"
+      ],
+      "additionalProperties": false
+    },
+    "characters": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "character_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "story_character_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "canonical_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "identity_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "age_stage": {
+            "type": "string",
+            "minLength": 1
+          },
+          "identity_version": {
+            "type": "string",
+            "minLength": 1
+          },
+          "hair_versions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "role_tier": {
+            "enum": [
+              "core",
+              "supporting",
+              "extra"
+            ]
+          },
+          "source_evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "enum": [
+                    "script_fact",
+                    "design_decision",
+                    "approved_observation"
+                  ]
+                },
+                "locator": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "detail": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "type",
+                "locator",
+                "detail"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1
+          },
+          "face_design": {
+            "type": "object",
+            "properties": {
+              "shape": {
+                "type": "string",
+                "minLength": 1
+              },
+              "bone_structure": {
+                "type": "string",
+                "minLength": 1
+              },
+              "eyes_brows": {
+                "type": "string",
+                "minLength": 1
+              },
+              "nose_mouth": {
+                "type": "string",
+                "minLength": 1
+              },
+              "age_texture": {
+                "type": "string",
+                "minLength": 1
+              },
+              "stable_features": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "shape",
+              "bone_structure",
+              "eyes_brows",
+              "nose_mouth",
+              "age_texture",
+              "stable_features"
+            ],
+            "additionalProperties": false
+          },
+          "body_design": {
+            "type": "string",
+            "minLength": 1
+          },
+          "wardrobe_signature": {
+            "type": "string",
+            "minLength": 1
+          },
+          "distinguishing_from": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "character_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "differences": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "character_id",
+                "differences"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 0
+          },
+          "identity_link_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "identity_status": {
+            "enum": [
+              "draft",
+              "approved"
+            ]
+          },
+          "identity_master": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "image_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "path": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "hair_version": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "face_regions": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 3,
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "minItems": 4,
+                      "maxItems": 4
+                    }
+                  },
+                  "board_layout": {
+                    "enum": [
+                      "five_view",
+                      "seven_view"
+                    ],
+                    "description": "Required for new five_view masters; absent means legacy seven_view."
+                  }
+                },
+                "required": [
+                  "image_id",
+                  "path",
+                  "sha256",
+                  "hair_version",
+                  "face_regions"
+                ],
+                "additionalProperties": false,
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "board_layout": {
+                          "const": "five_view"
+                        }
+                      },
+                      "required": [
+                        "board_layout"
+                      ]
+                    },
+                    "then": {
+                      "properties": {
+                        "face_regions": {
+                          "minItems": 2,
+                          "maxItems": 2
+                        }
+                      }
+                    },
+                    "else": {
+                      "properties": {
+                        "face_regions": {
+                          "minItems": 3,
+                          "maxItems": 3
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "approval_basis": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "character_id",
+          "story_character_id",
+          "canonical_name",
+          "identity_id",
+          "age_stage",
+          "identity_version",
+          "hair_versions",
+          "role_tier",
+          "source_evidence",
+          "face_design",
+          "body_design",
+          "wardrobe_signature",
+          "distinguishing_from",
+          "identity_link_reason",
+          "identity_status",
+          "identity_master",
+          "approval_basis"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0
+    },
+    "costumes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "costume_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "canonical_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "identity_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "age_stage": {
+            "type": "string",
+            "minLength": 1
+          },
+          "identity_version": {
+            "type": "string",
+            "minLength": 1
+          },
+          "hair_version": {
+            "type": "string",
+            "minLength": 1
+          },
+          "design": {
+            "type": "object",
+            "properties": {
+              "silhouette": {
+                "type": "string",
+                "minLength": 1
+              },
+              "proportion": {
+                "type": "string",
+                "minLength": 1
+              },
+              "layers": {
+                "type": "string",
+                "minLength": 1
+              },
+              "colors": {
+                "type": "string",
+                "minLength": 1
+              },
+              "materials": {
+                "type": "string",
+                "minLength": 1
+              },
+              "focal_point": {
+                "type": "string",
+                "minLength": 1
+              },
+              "shoes_accessories": {
+                "type": "string",
+                "minLength": 1
+              },
+              "wear": {
+                "type": "string",
+                "minLength": 1
+              },
+              "occasion": {
+                "type": "string",
+                "minLength": 1
+              },
+              "grooming": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "silhouette",
+              "proportion",
+              "layers",
+              "colors",
+              "materials",
+              "focal_point",
+              "shoes_accessories",
+              "wear",
+              "occasion",
+              "grooming"
+            ],
+            "additionalProperties": false
+          },
+          "source_evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "enum": [
+                    "script_fact",
+                    "design_decision",
+                    "approved_observation"
+                  ]
+                },
+                "locator": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "detail": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "type",
+                "locator",
+                "detail"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1
+          },
+          "status": {
+            "enum": [
+              "draft",
+              "approved"
+            ]
+          },
+          "approval_basis": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "costume_id",
+          "canonical_name",
+          "identity_id",
+          "age_stage",
+          "identity_version",
+          "hair_version",
+          "design",
+          "source_evidence",
+          "status",
+          "approval_basis"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0
+    },
+    "references": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "reference_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "role": {
+            "enum": [
+              "identity",
+              "costume",
+              "style",
+              "layout",
+              "relation",
+              "scene",
+              "opening"
+            ]
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "identity_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "age_stage": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "identity_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hair_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "contains_face": {
+            "type": "boolean"
+          },
+          "face_policy": {
+            "enum": [
+              "identity_only",
+              "excluded",
+              "not_applicable"
+            ]
+          },
+          "scope_note": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "reference_id",
+          "role",
+          "path",
+          "identity_id",
+          "age_stage",
+          "identity_version",
+          "hair_version",
+          "contains_face",
+          "face_policy",
+          "scope_note"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0
+    },
+    "cast_review": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "enum": [
+            "pending",
+            "pass",
+            "fail"
+          ]
+        },
+        "note": {
+          "type": "string",
+          "minLength": 1
+        },
+        "intentional_similarity": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "character_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "minItems": 2,
+                "uniqueItems": true
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1
+              },
+              "source_evidence": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "enum": [
+                        "script_fact",
+                        "design_decision",
+                        "approved_observation"
+                      ]
+                    },
+                    "locator": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "detail": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "locator",
+                    "detail"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "character_ids",
+              "reason",
+              "source_evidence"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0
+        }
+      },
+      "required": [
+        "status",
+        "note",
+        "intentional_similarity"
+      ],
+      "additionalProperties": false
+    },
+    "assets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "canonical_name": {
+            "type": "string",
+            "minLength": 1,
+            "not": {
+              "pattern": "[A-Za-z][A-Za-z0-9_-]*\\s*$"
+            }
+          },
+          "asset_kind": {
+            "enum": [
+              "character",
+              "extras",
+              "scene",
+              "prop",
+              "opening_reference"
+            ]
+          },
+          "stage": {
+            "enum": [
+              "design",
+              "casting",
+              "costume",
+              "identity",
+              "five_view",
+              "seven_view",
+              "extras",
+              "scene",
+              "prop",
+              "opening_reference"
+            ]
+          },
+          "bindings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "character_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "identity_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "age_stage": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "identity_version": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "hair_version": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "costume_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "character_id",
+                "identity_id",
+                "age_stage",
+                "identity_version",
+                "hair_version",
+                "costume_id"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 0
+          },
+          "reference_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true
+          },
+          "pixel_copy_required": {
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "designed",
+              "generated",
+              "reviewed",
+              "revision_needed",
+              "approved",
+              "exported"
+            ]
+          },
+          "export_name": {
+            "type": "string",
+            "minLength": 1,
+            "not": {
+              "pattern": "[A-Za-z][A-Za-z0-9_-]*\\.png$"
+            }
+          },
+          "quality_record": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "approval_basis": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "final_image": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "image_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "path": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  }
+                },
+                "required": [
+                  "image_id",
+                  "path",
+                  "sha256"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "required": [
+          "asset_id",
+          "canonical_name",
+          "asset_kind",
+          "stage",
+          "bindings",
+          "reference_ids",
+          "pixel_copy_required",
+          "status",
+          "export_name",
+          "quality_record",
+          "approval_basis",
+          "final_image"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0
+    },
+    "extras": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      },
+      "minItems": 0
+    },
+    "scenes": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      },
+      "minItems": 0
+    },
+    "opening_references": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      },
+      "minItems": 0
+    },
+    "pending_confirmations": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 0
+    }
+  },
+  "required": [
+    "schema_version",
+    "project_id",
+    "project",
+    "visual_bible_version",
+    "style",
+    "characters",
+    "costumes",
+    "references",
+    "cast_review",
+    "assets",
+    "extras",
+    "scenes",
+    "opening_references",
+    "pending_confirmations"
+  ],
+  "additionalProperties": true,
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Screenplay asset manifest V2.0 — design, identity, wardrobe and production"
+}

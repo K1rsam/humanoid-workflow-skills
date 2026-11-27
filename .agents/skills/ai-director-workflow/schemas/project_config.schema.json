@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "project_title",
+    "model",
+    "segment_seconds",
+    "aspect_ratio",
+    "default_prompt_mode",
+    "interaction_mode",
+    "parameter_source"
+  ],
+  "properties": {
+    "runtime_feasibility_required": {
+      "type": "boolean",
+      "default": true,
+      "description": "Require evidence-based temporal graph QA separately from integer duration conservation."
+    },
+    "cinematic_decision_contract_required": {
+      "type": "boolean",
+      "default": true
+    },
+    "humanoid_shot_binding_required": {
+      "type": "boolean",
+      "description": "Audit the Humanoid opening and each formal shot's visible CH/PR against the production plan."
+    },
+    "layout_workflow": {
+      "enum": ["TEXT_ANCHOR", "MD_FIRST_DEMAND_BASED"],
+      "default": "TEXT_ANCHOR"
+    },
+    "timestamp_view_required": {
+      "type": "boolean",
+      "default": false
+    },
+    "generated_media_review_required": {
+      "type": "boolean",
+      "default": false
+    },
+    "project_title": {
+      "type": "string"
+    },
+    "model": {
+      "enum": [
+        "Seedance 2.0",
+        "Seedance 2.5"
+      ],
+      "default": "Seedance 2.0"
+    },
+    "segment_seconds": {
+      "enum": [
+        15,
+        30
+      ]
+    },
+    "aspect_ratio": {
+      "type": "string",
+      "pattern": "^[0-9]+:[0-9]+$"
+    },
+    "platform_profile_version": {
+      "type": "string"
+    },
+    "knowledge_version": {
+      "type": "string"
+    },
+    "default_prompt_mode": {
+      "enum": [
+        "storyboard_shotlist"
+      ]
+    },
+    "source_file": {
+      "type": "string"
+    },
+    "interaction_mode": {
+      "enum": [
+        "platform_embedded_noninteractive"
+      ],
+      "default": "platform_embedded_noninteractive"
+    },
+    "parameter_source": {
+      "type": "string",
+      "default": "host_platform"
+    }
+  }
+}

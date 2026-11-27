@@ -1,0 +1,104 @@
+{
+  "segment_a_end": {
+    "scene_frame_id": "SCENE_12_FRAME",
+    "characters": {
+      "CHAR_PRISONER": {
+        "world_x": 0.55,
+        "world_z": 0.4,
+        "pose": "half_kneeling",
+        "contact_state": [
+          "CHAR_ZHAO:right_hand->left_shoulder",
+          "CHAR_SUN:left_hand->right_shoulder"
+        ],
+        "held_props": [],
+        "physical_capability": "LIMITED",
+        "action_phase": "CONTROLLED",
+        "relation_topology": {
+          "CHAR_ZHAO": "left_rear_contact",
+          "CHAR_SUN": "right_rear_contact"
+        },
+        "screen_x": 0.56,
+        "screen_y": 0.8,
+        "ground_contact_anchor": "support_zone_prisoner_01",
+        "body_facing": "left_front",
+        "gaze_target": "CHAR_OFFICIAL",
+        "gaze_quality": "focused",
+        "motion_state": "still",
+        "motion_vector": "none"
+      },
+      "CHAR_ZHAO": {
+        "world_x": 0.45,
+        "world_z": 0.55,
+        "pose": "standing",
+        "contact_state": [
+          "right_hand->CHAR_PRISONER:left_shoulder"
+        ],
+        "held_props": [],
+        "physical_capability": "NORMAL",
+        "action_phase": "CONTROL_HOLD",
+        "relation_topology": {
+          "CHAR_PRISONER": "right_front_contact"
+        },
+        "screen_x": 0.47,
+        "screen_y": 0.78,
+        "ground_contact_anchor": "support_zone_zhao_01",
+        "body_facing": "right_front",
+        "gaze_target": "CHAR_PRISONER",
+        "gaze_quality": "focused",
+        "motion_state": "still",
+        "motion_vector": "none"
+      }
+    }
+  },
+  "segment_b_start": {
+    "scene_frame_id": "SCENE_12_FRAME",
+    "characters": {
+      "CHAR_PRISONER": {
+        "world_x": 0.55,
+        "world_z": 0.4,
+        "pose": "half_kneeling",
+        "contact_state": [
+          "CHAR_ZHAO:right_hand->left_shoulder",
+          "CHAR_SUN:left_hand->right_shoulder"
+        ],
+        "held_props": [],
+        "physical_capability": "LIMITED",
+        "action_phase": "CONTROLLED",
+        "relation_topology": {
+          "CHAR_ZHAO": "left_rear_contact",
+          "CHAR_SUN": "right_rear_contact"
+        },
+        "screen_x": 0.44,
+        "screen_y": 0.81,
+        "ground_contact_anchor": "support_zone_prisoner_01",
+        "body_facing": "left_front",
+        "gaze_target": "CHAR_OFFICIAL",
+        "gaze_quality": "focused",
+        "motion_state": "still",
+        "motion_vector": "none"
+      },
+      "CHAR_ZHAO": {
+        "world_x": 0.45,
+        "world_z": 0.55,
+        "pose": "standing",
+        "contact_state": [
+          "right_hand->CHAR_PRISONER:left_shoulder"
+        ],
+        "held_props": [],
+        "physical_capability": "NORMAL",
+        "action_phase": "CONTROL_HOLD",
+        "relation_topology": {
+          "CHAR_PRISONER": "right_front_contact"
+        },
+        "screen_x": 0.66,
+        "screen_y": 0.79,
+        "ground_contact_anchor": "support_zone_zhao_01",
+        "body_facing": "right_front",
+        "gaze_target": "CHAR_PRISONER",
+        "gaze_quality": "focused",
+        "motion_state": "still",
+        "motion_vector": "none"
+      }
+    }
+  }
+}

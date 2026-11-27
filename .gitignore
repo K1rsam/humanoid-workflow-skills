@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+/.work/
+/交付/
+/.agents/.humanoid-workflow-releases/
+/.agents/skills/gpt-image25-asset-workflow/references/character-aesthetic-library/assets/
+/.agents/skills/gpt-image25-asset-workflow/references/character-five-view-layout/source.png
+/.agents/skills/gpt-image25-asset-workflow/references/two-thousand-years-style/assets/

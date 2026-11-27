@@ -1,0 +1,5 @@
+{
+  "status": "DISABLED",
+  "replacement": "references/lighting_material_v21.md",
+  "reason": "用户2026-10-29明确停用旧光影与画面质感提示词，模板格式保持。"
+}

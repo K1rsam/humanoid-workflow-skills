@@ -1,0 +1,6 @@
+{
+  "production_scene_id": "P_SC01",
+  "宋棠": {"physical_presence": true, "zone": "桌边", "pose": "站立", "facing": "顾言", "hand_prop": null},
+  "顾言": {"physical_presence": true, "zone": "沙发边", "pose": "站立", "facing": "宋棠", "hand_prop": "资料"},
+  "__props__": {"items": {"资料": {"holder": "顾言", "status": "OPEN", "placement": "LEFT_HAND"}}}
+}
