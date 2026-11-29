@@ -198,7 +198,7 @@ class LayoutV226Tests(unittest.TestCase):
             M.render(self.source, self.plan, self.base, 'final')
 
     def test_range_estimates_and_invalid_rates(self):
-        self.assertAlmostEqual(12 / 5.5, speech_seconds('甲乙，丙丁。戊己！庚辛？壬癸；子丑'))
+        self.assertAlmostEqual(12 / 6.0, speech_seconds('甲乙，丙丁。戊己！庚辛？壬癸；子丑'))
         for cps in (5.2, 5.5, 5.8, 6.0):
             self.assertAlmostEqual(6 / cps, speech_seconds('甲乙丙丁戊己', cps=cps))
         for cps in (0, -1, float('nan'), float('inf'), True, '5.5'):
@@ -208,15 +208,15 @@ class LayoutV226Tests(unittest.TestCase):
     def test_v227_rate_range_preserves_locked_timeline(self):
         self.plan['version'] = '2.27.0'
         self.plan['layouts'][0]['asset_name'] = '场景-测试站位'
-        for cps in (5.2, 5.5, 5.8):
+        for cps in (5.2, 5.5, 6.0, 6.4):
             self.plan['dialogue_cps'] = cps
             output, report = M.render(self.source, self.plan, self.base, 'pending')
             self.assertEqual(cps, report['dialogue_cps'])
             self.assertEqual('2.27.0', report['workflow_version'])
             self.check_immutable(output)
-        for cps in (5, 6, float('nan'), True, '5.5'):
+        for cps in (5, 6.5, 7, float('nan'), True, '5.5'):
             self.plan['dialogue_cps'] = cps
-            with self.assertRaisesRegex(ValueError, 'OUTSIDE_5_2_TO_5_8'):
+            with self.assertRaisesRegex(ValueError, 'OUTSIDE_5_2_TO_6_4'):
                 M.render(self.source, self.plan, self.base, 'pending')
 
     def test_pending_release_status_preserves_unverified_media_scope(self):

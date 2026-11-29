@@ -16,7 +16,11 @@ from functools import lru_cache
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "scripts"))
-from humanoid_prompt_quality import audit_shot, rewrite_visual_text, with_opening, without_literal_text
+from apply_layout_bindings_v2_26 import render_catalog
+from humanoid_prompt_quality import (
+    CATEGORY_PREFIX, STATION_FRAMING, VISUAL_TEXT_TOKEN, audit_position_lock,
+    audit_shot, rewrite_visual_text, with_opening, without_literal_text,
+)
 from qa_cinematic_decision_contract_v2_21_1 import evaluate_project as evaluate_cinematic_decisions
 from shot_timing import (
     MAXIMUM_SEGMENT_SECONDS,
@@ -227,7 +231,7 @@ def project_display_title(project: Path, project_config: dict) -> str:
     return raw.strip(" _｜|-") or "未命名剧本"
 
 
-def render_storyboard_document(compiled_scenes: list[dict], title: str) -> tuple[str, int, int]:
+def render_storyboard_document(compiled_scenes: list[dict], title: str, *, humanoid: bool = False) -> tuple[str, int, int]:
     """Render the standardized-script shell without changing compiled content."""
     del title  # Kept in the public signature for compatibility with existing callers.
     parts = ["**【标准化剧本】**\n"]
@@ -268,6 +272,13 @@ def render_storyboard_document(compiled_scenes: list[dict], title: str) -> tuple
                 ])
                 timeline_count += 1
             fragment_count += 1
+    if humanoid:
+        def clean_tag(match: re.Match) -> str:
+            if match["name"] is None:
+                return match[0]
+            return "@[" + CATEGORY_PREFIX.sub("", match["name"]) + match["kind"] + "]"
+        parts = [render_catalog(line, []) if line.startswith(("场景：", "人物：", "道具："))
+                 else VISUAL_TEXT_TOKEN.sub(clean_tag, line) for line in parts]
     return "".join(parts).rstrip() + "\n", fragment_count, timeline_count
 
 
@@ -516,6 +527,15 @@ def read_prompt_blocks(text: str) -> dict[str, dict]:
 def field(direct: str, name: str) -> str:
     match = re.search(rf"(?m)^{re.escape(name)}：(.*)$", direct)
     return match.group(1).strip() if match else ""
+
+
+def locked_station(direct: str) -> str:
+    """Use the approved card's opening blocking before any shot takes place."""
+    opening = SHOT_BLOCK.split(direct, maxsplit=1)[0]
+    rows = re.findall(r"(?m)^站位锁定[：:]([^\r\n]*)", opening)
+    if len(rows) != 1 or audit_position_lock("站位锁定：" + rows[0]):
+        raise ValueError("正式卡缺少唯一可用的文字站位，返回09/14补齐本卡实写锚点")
+    return rows[0].strip()
 
 
 def replace_state_handles(text: str, scene: dict) -> str:
@@ -1410,11 +1430,15 @@ def main() -> int:
             fragment_beats = beats[start:end]
             prefix = fragment_source_prefix(fragment_beats)
             actors = unique([name for beat in fragment_beats for name in beat["actors"]])
-            station, station_audit = serialize_station(
-                scene, scene_state, fragment_beats, continuation=fragment_index > 1
-            )
-            station_duplicate_landmark_count += station_audit["duplicate_landmarks"]
-            station_entry_without_endpoint_count += station_audit["entry_without_endpoint"]
+            source_block = prompt_blocks[fragment_beats[0]["source_card"]]["direct"]
+            if project_config.get("humanoid_shot_binding_required") or field(source_block, "站位锁定"):
+                station = locked_station(source_block)
+            else:
+                station, station_audit = serialize_station(
+                    scene, scene_state, fragment_beats, continuation=fragment_index > 1
+                )
+                station_duplicate_landmark_count += station_audit["duplicate_landmarks"]
+                station_entry_without_endpoint_count += station_audit["entry_without_endpoint"]
             # locked_export_groups already checked the exact sum against the integer card duration.
             total = int(sum(beat["duration"] for beat in fragment_beats))
             cursor = 0
@@ -1491,6 +1515,7 @@ def main() -> int:
     output_text, fragment_count, timeline_count = render_storyboard_document(
         compiled_scenes,
         project_display_title(args.project, project_config),
+        humanoid=bool(project_config.get("humanoid_shot_binding_required")),
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(output_text, encoding="utf-8", newline="\n")
@@ -1548,8 +1573,9 @@ def main() -> int:
     qa = {
         "status": "TEXT_STRUCTURAL_PASS",
         "media_validation_status": "MEDIA_CONTINUITY_UNVERIFIED",
-        "release_status": "READY_FOR_GENERATION",
-        "continuity_claim": "TEXT_TIMELINE_AND_STATION_HANDOFF_VALIDATED_MEDIA_UNVERIFIED",
+        "release_status": "TEXT_READY",
+        "image_status": "PENDING",
+        "continuity_claim": "TEXT_STATE_AND_EDIT_INTERFACE_VALIDATED_MEDIA_UNVERIFIED",
         "episodes": len({scene["episode"] for scene in scenes}),
         "scenes": len(scenes),
         "source_cards": len(cards),
@@ -1652,7 +1678,7 @@ def main() -> int:
         "station_duplicate_landmark_count": station_duplicate_landmark_count,
         "station_entry_without_endpoint_count": station_entry_without_endpoint_count,
         "station_camera_or_framing_count": sum(
-            bool(re.search(r"摄影机|dirty\s*OTS|clean\s*single|关系单人近景|过肩关系近景|中景|近景|全景", line, re.IGNORECASE))
+            bool(STATION_FRAMING.search(line))
             for line in station_lines
         ),
         "station_dialogue_residue_count": sum(

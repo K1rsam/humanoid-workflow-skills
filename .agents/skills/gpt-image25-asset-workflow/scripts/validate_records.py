@@ -70,6 +70,21 @@ def file_digest(path):
             h.update(chunk)
     return h.hexdigest()
 
+def verify_visible_pixels(image):
+    """Reject exact white placeholders and fully transparent output; actual QA still inspects the subject."""
+    if image.mode not in {'RGB', 'RGBA', 'L', 'LA'} or 'transparency' in image.info:
+        image = image.convert('RGBA')
+    bands = image.split()
+    if image.mode.endswith('A'):
+        alpha = bands[-1].getextrema()
+        require(alpha[1] > 0, 'Empty image: all pixels are transparent')
+        if alpha != (255, 255):
+            return
+        bands = bands[:-1]
+    require(any(band.getextrema() != (255, 255) for band in bands),
+            'Empty image: white placeholder cannot be approved')
+
+
 def verify_file(row, base, image=False):
     fields(row, ('path', 'sha256'), 'file evidence')
     require(isinstance(row['sha256'], str) and re.fullmatch('[a-f0-9]{64}', row['sha256']), 'Invalid SHA-256 evidence')
@@ -86,6 +101,9 @@ def verify_file(row, base, image=False):
                 im.verify()
             with Image.open(path) as im:
                 im.load()
+                verify_visible_pixels(im)
+        except RecordError as exc:
+            raise RecordError(str(path) + ": " + str(exc)) from exc
         except (OSError, ValueError) as exc:
             raise RecordError('Image cannot be decoded: ' + str(path)) from exc
     return path

@@ -1,0 +1,500 @@
+"""Freeze the director's text and an executable, relocatable image queue."""
+from __future__ import annotations
+
+import argparse
+from collections import defaultdict
+import hashlib
+import json
+from pathlib import Path, PureWindowsPath
+import re
+import sys
+from delivery_transaction import locked, plain, write_json
+
+SCRIPTS = Path(__file__).resolve().parent
+SKILLS = SCRIPTS.parents[1]
+sys.path.insert(0, str(SKILLS / "ai-director-workflow" / "scripts"))
+sys.path.insert(0, str(SKILLS / "gpt-image25-asset-workflow" / "scripts"))
+import apply_layout_bindings_v2_26 as layout
+import check_base_image_prompts as prompts
+import humanoid_prompt_quality as quality
+from shot_timing import project_segment_cap
+
+SCHEMA = "humanoid-text-handoff/v1"
+MD, PROMPTS, INDEX = "分镜.md", "三库生图提示词.md", "资产集数索引.md"
+QUEUE, CONFIG, PLAN = "state/base_image_prompt_batch.json", "state/project_config.json", "state/layout_plan.json"
+MANIFEST = "handoff.json"
+TYPES = {"CH": "角色", "SC": "场景", "PR": "道具"}
+HANDLE = re.compile(r"([^@\[\]<>:\"/\\|?*\x00-\x1f]+?)(CH|SC|PR)")
+SHA = re.compile(r"[0-9a-f]{64}")
+EP = re.compile(r"(?m)^第(\d+)集[ \t]*\r?$")
+PRODUCTION_OPTIONS = (
+    "project_title", "asset_medium", "aspect_ratio", "asset_aspect_ratio", "model", "layout_workflow",
+    "image_route", "image_aesthetic_profile", "aesthetic_direction", "reference_purpose",
+    "reuse_scope", "reference_assets", "image_settings", "effective_card_cap", "source_sha256",
+    "director_container_ceiling_seconds", "episodes", "dialogue_cps", "dialogue_cps_range",
+)
+QUEUE_FIELDS = ("state_reason", "bundle_ok", "bundle_reason", "asset_kind", "board_layout", "age_stage", "story_character_id",
+                "sub_type", "identity_id", "role_tier", "reference_assets", "design_constraints", "review_focus")
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def digest(blob):
+    return hashlib.sha256(blob).hexdigest()
+
+
+def packed(obj):
+    return (json.dumps(obj, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode()
+
+
+def load(path):
+    def unique(pairs):
+        out = {}
+        for key, value in pairs:
+            require(key not in out, f"重复 JSON 字段 {key}")
+            out[key] = value
+        return out
+    return json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=unique)
+
+
+def portable(value):
+    if isinstance(value, dict):
+        for key, item in value.items():
+            require(not re.search("api_key|access_token|password|authorization_header", key, re.I),
+                    f"文字包不能包含凭据字段 {key}")
+            portable(item)
+    elif isinstance(value, list):
+        for item in value:
+            portable(item)
+    elif isinstance(value, str):
+        require(not re.search(r"(?:[A-Za-z]:[\\/]|\\\\[^\\\s]+\\)", value) and not value.startswith(("/", "file://", "data:")),
+                f"使用逻辑引用和哈希代替本机路径或媒体数据 {value[:65]}")
+
+
+def episodes(value):
+    if isinstance(value, str):
+        found = re.fullmatch(r"第?(\d+)集?\s*(?:[-—~至]\s*第?(\d+)集?)?", value.strip())
+        require(found, f"无效集数范围 {value}")
+        value = list(range(int(found[1]), int(found[2] or found[1])+1))
+    require(isinstance(value, list) and value and all(type(n) is int and n > 0 for n in value)
+            and len(set(value)) == len(value), "集数须为不重复的正整数列表或起止集数")
+    return sorted(value)
+
+
+def episode_parts(script):
+    starts = list(EP.finditer(script))
+    parts = {}
+    for i, match in enumerate(starts):
+        no = int(match[1])
+        require(no not in parts and no > 0, f"集号重复或无效 {no}")
+        end = starts[i+1].start() if i+1 < len(starts) else len(script)
+        parts[no] = script[match.start():end].replace("\r\n", "\n").strip() + "\n"
+    require(parts, "分镜缺少第N集标题")
+    return parts
+
+
+def scope_hash(parts, scope):
+    return digest("".join(parts[n] for n in scope).encode())
+
+
+def check_external_refs(config, queue):
+    allowed={}
+    refs=config.get("reference_assets",[])
+    require(isinstance(refs,list), "reference_assets 须按外部参考逐项登记")
+    for ref in refs:
+        ident=ref.get("id")
+        require(isinstance(ident,str) and ident.strip() and ident not in allowed
+                and isinstance(ref.get("sha256"),str) and SHA.fullmatch(ref["sha256"])
+                and isinstance(ref.get("purpose"),str) and ref["purpose"].strip(),"外部参考缺少唯一 ID、用途或哈希")
+        allowed[ident]=ref
+    for row in queue:
+        uses=row.get("reference_assets",[])
+        require(isinstance(uses,list) and all(isinstance(v,str) and v in allowed for v in uses),
+                f"{row['reference']} 的指定实图依赖缺少来源哈希")
+
+
+def checked_reviews(records, parts, md_hash, src_hash):
+    require(isinstance(records, list) and records, "缺少实际的导演独审结果")
+    covered = set()
+    clean = []
+    for row in records:
+        require(row.get("status") == "PASS" and row.get("findings") == [], "独审尚有未解决问题")
+        scope = episodes(row["episodes"])
+        require(set(scope) <= parts.keys() and not covered.intersection(scope), "审阅集数重复或超出分镜")
+        accepted = {scope_hash(parts, scope)}
+        if set(scope) == parts.keys():
+            accepted.add(md_hash)
+        require(row["source_sha256"] == src_hash and row["storyboard_sha256"] in accepted, "独审对应的剧本或分镜已变化")
+        covered.update(scope)
+        clean.append({k: row[k] for k in ("status", "findings", "episodes", "storyboard_sha256", "source_sha256")})
+    require(covered == parts.keys(), f"缺少独审集数 {sorted(parts.keys()-covered)}")
+    return clean
+
+
+def lock_config(director, choices, source_hash, parts):
+    require(director.get("locked") is True, "需要实际已确认的导演配置 locked=true")
+    merged = {**director, **choices}
+    for key in ("model", "layout_workflow", "aspect_ratio"):
+        if key in choices and key in director:
+            require(choices[key] == director[key], f"开工选项与导演配置冲突 {key}")
+    config = {k: merged[k] for k in PRODUCTION_OPTIONS if k in merged}
+    for key in ("asset_medium", "project_title", "aesthetic_direction", "reference_purpose"):
+        require(isinstance(config.get(key), str) and config[key].strip(), f"从已确认的开工记录补入 {key}")
+    require(config["asset_medium"] in ("live_action","3d","2d"), "未知媒介")
+    if "video_aspect_ratio" in merged:
+        require(merged["video_aspect_ratio"] == config.get("aspect_ratio"), "成片画幅有冲突")
+    require(config.get("aspect_ratio") in ("16:9","9:16") and config.get("asset_aspect_ratio") == "16:9",
+            "缺少开工时确认的成片/基础图画幅")
+    require(config.get("model") in ("Seedance 2.0","Seedance 2.5") and
+            config.get("layout_workflow") in ("TEXT_ANCHOR","MD_FIRST_DEMAND_BASED"), "模型或站位模式无效")
+    require(merged.get("source_sha256", source_hash) == source_hash, "剧本与开工锁定的哈希不符")
+    scope = episodes(merged.get("episodes", merged.get("episodes_range")))
+    require(scope == sorted(parts), "分镜集数与开工范围不一致")
+    cap = project_segment_cap(director)
+    require(all(merged.get(key, cap) == cap for key in ("effective_card_cap","director_container_ceiling_seconds")),
+            "开工选项与导演锁定片长有冲突")
+    config.update(locked=True, episodes=scope, source_sha256=source_hash, effective_card_cap=cap)
+    if "effective_card_cap_seconds" in choices:
+        require(choices["effective_card_cap_seconds"] == config["effective_card_cap"], "片长上限有冲突")
+    config["director_container_ceiling_seconds"] = config["effective_card_cap"]
+    config.setdefault("image_route", "DEFERRED")
+    config.setdefault("image_aesthetic_profile", "project")
+    require(config["image_aesthetic_profile"] in ("period_idol", "project"), "图片审美配置无效")
+    config.setdefault("reuse_scope", "优先复用符合本次选项的已审资产")
+    return config
+
+
+def collect_usage(parts):
+    uses = defaultdict(set)
+    for no, part in parts.items():
+        for line in part.splitlines():
+            if not (line.startswith(("站位锁定：","前缀：","镜头")) or "是@[" in line):
+                continue
+            visual = quality.without_literal_text(line)
+            for token in re.finditer(r"([@＠]*)\[([^\[\]\r\n]+?(?:CH|SC|PR|SE))\]", visual):
+                mark, ref = token.groups()
+                require(mark == "@" and not ref.startswith(("角色-", "场景-", "道具-")), f"引用须为 @[完整逻辑键]：{token[0]}")
+                if not ref.endswith("SE"):
+                    uses[ref].add(no)
+    return uses
+
+
+def queue_rows(batch, registry, uses):
+    require(isinstance(batch, list) and batch and all(isinstance(row, dict) for row in batch), "生图批次为空或格式错误")
+    records = {}
+    if registry is not None:
+        for row in registry["assets"]:
+            ref = row["reference_tag"]
+            require(ref not in records, f"资产登记重复 {ref}")
+            records[ref] = row
+    ordered = {}
+    ids = {}
+    for row in batch:
+        ref = row["reference"]
+        parsed = HANDLE.fullmatch(ref)
+        require(parsed and not ref.startswith(("角色-", "道具-", "场景-")), f"资产逻辑键无效 {ref}")
+        stem, typ = parsed.groups()
+        meta = records.get(ref, {})
+        if registry is not None:
+            require(meta, f"资产登记缺少 {ref}")
+        ident = row.get("asset_id", meta.get("asset_id", ref))
+        require(isinstance(ident,str) and ident.strip() and ident not in ids and ref not in ordered,
+                f"重复或空的资产ID/逻辑键 {ref}")
+        require(meta.get("asset_id", ident) == ident, f"登记与队列 asset_id 不符 {ref}")
+        filename = f"{TYPES[typ]}-{stem}.png"
+        require(row.get("filename",filename)==filename and
+                meta.get("export_name",filename)==filename, f"图片名称与逻辑键不符 {ref}")
+        prompt = row["prompt"]
+        require(isinstance(prompt,str) and prompt.strip(), f"提示词为空 {ref}")
+        data = {**meta, **row}
+        legacy_independent = meta.get("asset_kind") == "prop" and meta.get("mode") == "t2i"
+        require("depends_on" in data or "parent_asset_id" in data or legacy_independent,
+                f"{ref} 缺少依赖记录，独立母版填 depends_on: []")
+        ordered[ref] = {k: data[k] for k in QUEUE_FIELDS if k in data}
+        ordered[ref].update(reference=ref, filename=filename, asset_id=ident, prompt=prompt,
+                            depends_on=data.get("depends_on", []), parent=data.get("parent_asset_id"))
+        ids[ident] = ref
+    require(len({r["filename"].casefold() for r in ordered.values()}) == len(ordered), "图片文件名大小写碰撞")
+    missing = uses.keys()-ordered.keys()
+    require(not missing, f"分镜引用缺少提示词 {sorted(missing)[:8]}")
+    for ref,row in ordered.items():
+        deps = row["depends_on"]
+        require(isinstance(deps,list) and all(isinstance(v,str) for v in deps) and len(set(deps))==len(deps),
+                f"依赖列表格式错误 {ref}")
+        parent = row.pop("parent")
+        if parent:
+            require(parent in ids, f"{ref} 缺少身份/场景母版 {parent}")
+            deps = list(dict.fromkeys([ids[parent],*deps]))
+        require(set(deps)<=ordered.keys(),f"{ref} 的父依赖不在包内 {list(set(deps)-ordered.keys())}")
+        row["depends_on"] = deps
+        row["episodes"] = sorted(uses.get(ref, set()))
+    # Parent-only masters are real generation tasks. Keep their direct appearances distinct
+    # from the episodes which require them as identity/geometry references.
+    from graphlib import TopologicalSorter
+    order = tuple(TopologicalSorter({ref: r["depends_on"] for ref,r in ordered.items()}).static_order())
+    needed = {ref:set(r["episodes"]) for ref,r in ordered.items()}
+    for ref in reversed(order):
+        for dep in ordered[ref]["depends_on"]:
+            needed[dep].update(needed[ref])
+    unused = [ref for ref in order if not needed[ref]]
+    require(not unused, f"本次范围未使用且没有依赖方的资产 {unused[:8]}")
+    for ref,row in ordered.items():
+        row["required_for_episodes"] = sorted(needed[ref])
+    for row in batch:
+        if "episodes" in row:
+            actual = ordered[row["reference"]]["episodes"]
+            require(isinstance(row["episodes"],list) and row["episodes"]==actual,
+                    f"队列记录的出现集数与分镜不符 {row['reference']}，实际为 {actual}")
+
+    portable(list(ordered.values()))
+    return [ordered[ref] for ref in order]
+
+
+def describe(queue):
+    assets = []
+    prompts_md = ["# 三库生图提示词", ""]
+    index = ["# 资产集数索引", ""]
+    for category in TYPES:
+        prompts_md.extend([f"## {TYPES[category]}", ""])
+        index.extend([f"## {TYPES[category]}", ""])
+        for row in queue:
+            ref = row["reference"]
+            if not ref.endswith(category):
+                continue
+            info = {k:row[k] for k in ("reference","filename","asset_id","depends_on","episodes","required_for_episodes")}
+            info["prompt_sha256"] = digest(row["prompt"].encode())
+            assets.append(info)
+            prompts_md.extend([f"### {ref[:-2]}（{row['filename']}）", f"提示词：{row['prompt']}", ""])
+            usage = "、".join(map(str,row["episodes"])) or "仅作为其他资产的母版"
+            parents = "、".join(row["depends_on"]) or "独立母版"
+            index.append(f"- {ref} ｜ {row['filename']} ｜ 出现集数 {usage}（共出现{len(row['episodes'])}集） ｜ 生图依赖 {parents}")
+        index.append("")
+    return assets, "\n".join(prompts_md).encode(), "\n".join(index).encode()
+
+
+def check_files(folder, expected_hash=None):
+    # Only follow the fixed package layout. The receiving computer never opens paths from project metadata.
+    manifest = folder / MANIFEST
+    require(folder.resolve()==folder.absolute() and not manifest.is_symlink(), "交接包根目录或清单不能重定向")
+    raw = manifest.read_bytes()
+    if expected_hash:
+        require(digest(raw)==expected_hash.lower(), "文字包与交接回执的 SHA-256 不符")
+    info=load(manifest)
+    require(info["schema"]==SCHEMA and info["state"]=="TEXT_READY" and info["image_status"]=="PENDING",
+            "不是可接续的文字包")
+    base={MD,PROMPTS,INDEX,QUEUE,CONFIG}
+    files=info["files"]
+    require(isinstance(files,dict) and set(files) in (base,base|{PLAN}),"包文件清单缺项或包含非合同路径")
+    actual=set()
+    for path in folder.rglob("*"):
+        require(not path.is_symlink() and path.resolve()==path.absolute(), "交接目录包含重定向")
+        rel=path.relative_to(folder).as_posix()
+        if path.is_dir():
+            require(rel=="state", f"文字包内出现未知目录 {rel}")
+        else:
+            actual.add(rel)
+    require(actual==set(files)|{MANIFEST}, "包内实际文件与清单不符")
+    for path,sha in files.items():
+        require(digest((folder/path).read_bytes())==sha, f"文件校验失败 {path}")
+    queue=load(folder/QUEUE)
+    config=load(folder/CONFIG)
+    src=info["source"]
+    require(isinstance(src["name"], str) and PureWindowsPath(src["name"]).name==src["name"] and
+            SHA.fullmatch(src["sha256"]) and config["source_sha256"]==src["sha256"], "剧本指纹不符")
+    parts=episode_parts((folder/MD).read_text(encoding="utf-8-sig"))
+    require(episodes(config["episodes"])==sorted(parts), "包内范围不符")
+    require(lock_config(config, {}, src["sha256"], parts)==config, "包内开工配置缺失或冲突")
+    portable(config)
+    checked_queue=queue_rows(queue,None,collect_usage(parts))
+    check_external_refs(config, queue)
+    require({r["reference"]:r for r in checked_queue} == {r["reference"]:r for r in queue},
+            "依赖、集数或队列图名与分镜不符")
+    require((PLAN in files)==(config["layout_workflow"]=="MD_FIRST_DEMAND_BASED"), "站位计划与开工设置不符")
+    if PLAN in files:
+        plan=load(folder/PLAN)
+        check_plan(plan,(folder/MD).read_bytes(),folder,collect_usage(parts))
+    checked_reviews(info["reviews"], parts, files[MD], src["sha256"])
+    assets, pm, ix = describe(queue)
+    require(info["assets"]==assets and pm==(folder/PROMPTS).read_bytes() and ix==(folder/INDEX).read_bytes(),
+            "队列、三库提示词、索引或清单不一致")
+    require(info["checks"] == {"director":"PASS","prompts":"PASS","independent_review":"PASS"},
+            "文字验收未完成")
+    return {"schema":SCHEMA,"state":"TEXT_READY","image_status":"PENDING","sha256":digest(raw),
+            "episodes":len(parts),"base_assets":len(queue),"batch":QUEUE,"config":CONFIG}
+
+
+def check_plan(plan, body, base, uses):
+    for asset in plan["layouts"]:
+        require(asset.get("status")=="PENDING" and isinstance(asset.get("prompt"),str) and asset["prompt"].strip()
+                and isinstance(asset.get("depends_on"),list) and asset["depends_on"],"每张站位图需待图状态、线稿提示词和实际基础依赖")
+        require(not ({"path","sha256","visual_review"} & asset.keys()), "请提供仅文字的站位图计划")
+    portable(plan)
+    layout.render(body,plan,base,"pending")
+    by_layout={a["layout_id"]:a for a in plan["layouts"]}
+    for segment in plan["segments"]:
+        if segment["layout_id"]:
+            for ref in by_layout[segment["layout_id"]]["depends_on"]:
+                require(ref in uses and segment["episode"] in uses[ref], f"{segment['segment_id']} 站位图依赖与本集入画对象不符 {ref}")
+
+
+def build(args, folder):
+    body=args.storyboard.read_bytes()
+    source_hash=digest(args.source.read_bytes())
+    text=body.decode("utf-8-sig")
+    parts=episode_parts(text)
+    reviews=checked_reviews([load(p) for p in args.review],parts,digest(body),source_hash)
+    config=lock_config(load(args.config),load(args.choices) if args.choices else {},source_hash,parts)
+    layout.validate_source(text)
+    lines,fragments=layout.source_fragments(text)
+    for seg in fragments:
+        block = "".join(lines[seg["begin"]:seg["end"]])
+        duration = re.search(r"(?m)^时长：(\d+)秒\s*$",block)
+        require(duration and 4<=int(duration[1])<=config["effective_card_cap"], f"{seg['key']} 超出已确认片长")
+        pre=next((l for l in block.splitlines() if l.startswith("前缀：")),"")
+        ratio=re.findall(r"(?:9|16)[:：](?:9|16)",pre)
+        require(ratio and all(v.replace("：",":")==config["aspect_ratio"] for v in ratio), f"{seg['key']} 成片画幅不符")
+    uses=collect_usage(parts)
+    payload={MD:body,CONFIG:packed(config)}
+    if args.layout_plan:
+        require(config["layout_workflow"]=="MD_FIRST_DEMAND_BASED","文字锚点模式禁止接入站位图")
+        plan=load(args.layout_plan)
+        check_plan(plan,body,args.layout_plan.parent,uses)
+        payload[PLAN]=packed(plan)
+    else:
+        require(config["layout_workflow"]=="TEXT_ANCHOR", "已启用站位图，须提供导演完成的按需计划（可为零张）")
+    queue=queue_rows(load(args.batch), load(args.registry) if args.registry else None,uses)
+    check_external_refs(config, queue)
+    portable(config)
+    folder.mkdir()
+    (folder/MD).write_bytes(body)
+    stats=quality.audit_markdown_file(folder/MD, cap=config["effective_card_cap"])
+    require(stats["status"]=="PASS", "分镜文字审核失败 "+str(stats.get("doc_issues",[])[:4])+" "+str({k:v for k,v in stats.items() if k.endswith("_count") and v}))
+    prompt_check=prompts.check_batch(queue, aesthetic_profile=config["image_aesthetic_profile"])
+    require(prompt_check["status"]=="PASS","生图提示词未通过 "+str(prompt_check.get("issues",[])[:5]))
+    assets,pm,ix=describe(queue)
+    payload.update({PROMPTS:pm,INDEX:ix,QUEUE:packed(queue)})
+    for name,data in payload.items():
+        if name==MD:
+            continue
+        (folder/name).parent.mkdir(exist_ok=True)
+        (folder/name).write_bytes(data)
+    info={"schema":SCHEMA,"state":"TEXT_READY","image_status":"PENDING","source":{"name":args.source.name,"sha256":source_hash},
+          "checks":{"director":"PASS","prompts":"PASS","independent_review":"PASS"},"reviews":reviews,
+          "assets":assets, "files":{name:digest(data) for name,data in payload.items()}}
+    (folder/MANIFEST).write_bytes(packed(info))
+    return check_files(folder)
+
+
+def remove_private_packet(folder, hashes=None):
+    """Remove individual transaction-owned text files, preserving unknown entries."""
+    plain(folder)
+    if not folder.exists():
+        return
+    allowed={MD, PROMPTS, INDEX, QUEUE, CONFIG, PLAN, MANIFEST}
+    paths=list(folder.rglob("*"))
+    for path in paths:
+        plain(path)
+        rel=path.relative_to(folder).as_posix()
+        if path.is_dir():
+            require(rel=="state", f"保留未知的事务子目录 {path}")
+        else:
+            require(rel in allowed, f"保留未知的事务文件 {path}")
+            if hashes is not None:
+                require(rel in hashes and digest(path.read_bytes())==hashes[rel], f"保留已被修改的事务文件 {path}")
+    for path in sorted(paths,key=lambda p:len(p.parts),reverse=True):
+        if path.is_dir():
+            path.rmdir()
+        else:
+            path.unlink()
+    folder.rmdir()
+
+
+def recover(output, state):
+    marker=state/"text-publish.json"
+    if not marker.exists():
+        return
+    plain(marker)
+    saved=load(marker)
+    previous,stage=state/"text-previous",state/"text-next"
+    plain(previous)
+    plain(stage)
+    if saved["phase"]=="ready":
+        current=check_files(output)["sha256"] if output.exists() else None
+        if current==saved["new"]:
+            remove_private_packet(previous,saved["old_files"])
+        elif current is None and saved["old"] is not None:
+            check_files(previous,saved["old"])
+            previous.rename(output)
+        else:
+            require(current==saved["old"] and not previous.exists(), "文字发布检测到外部改动，保留现场")
+    else:
+        require(saved["phase"]=="building" and not previous.exists(), "未知文字发布状态")
+    remove_private_packet(stage)
+    marker.unlink()
+
+
+def freeze(args):
+    output=args.output.absolute()
+    require(output.resolve()==output,"文字包不得写入重定向目录")
+    with locked(output) as state:
+        recover(output,state)
+        stage=state/"text-next"
+        previous=state/"text-previous"
+        require(not stage.exists() and not previous.exists(),"文字发布事务目录含有未登记的文件")
+        marker=state/"text-publish.json"
+        write_json(marker, {"phase":"building"})
+        try:
+            result=build(args,stage)
+            old=check_files(output)["sha256"] if output.exists() else None
+            if old!=result["sha256"]:
+                if old is not None:
+                    require(old==getattr(args,"replace_sha256",None), "修订已冻结文字包须提供上版的 --replace-sha256")
+                old_files=load(output/MANIFEST)["files"] if old else {}
+                if old:
+                    old_files[MANIFEST]=old
+                write_json(marker,{"phase":"ready","old":old,"new":result["sha256"],"old_files":old_files})
+                if old:
+                    output.rename(previous)
+                stage.rename(output)
+        finally:
+            recover(output,state)
+        return result
+
+
+def main(argv=None):
+    parser=argparse.ArgumentParser(description=__doc__)
+    modes=parser.add_subparsers(dest="mode", required=True)
+    make=modes.add_parser("freeze")
+    for key in ("storyboard","batch","config","source","output"):
+        make.add_argument("--"+key,required=True,type=Path)
+    for key in ("choices","registry","layout-plan"):
+        make.add_argument("--"+key,type=Path)
+    make.add_argument("--review",required=True,type=Path,action="append")
+    make.add_argument("--replace-sha256",help="局部返修时精确标识可替换的上一版文字包")
+    verify=modes.add_parser("verify")
+    verify.add_argument("folder",type=Path)
+    verify.add_argument("--expect-sha256")
+    scope=modes.add_parser("scope-hash",help="计算一批实际独审集数的分镜正文摘要")
+    scope.add_argument("storyboard",type=Path)
+    scope.add_argument("episodes",help="如 6-10")
+    args=parser.parse_args(argv)
+    try:
+        if args.mode=="scope-hash":
+            eps=episodes(args.episodes)
+            result={"episodes":eps,"storyboard_sha256":scope_hash(episode_parts(args.storyboard.read_text(encoding="utf-8-sig")),eps)}
+        elif args.mode=="freeze":
+            result=freeze(args)
+        else:
+            result=check_files(args.folder.absolute(),args.expect_sha256)
+    except (OSError,ValueError,TypeError,KeyError,UnicodeError,AttributeError) as err:
+        print(json.dumps({"status":"FAIL","error":str(err)},ensure_ascii=False),file=sys.stderr)
+        return 1
+    print(json.dumps({"status":"PASS",**result},ensure_ascii=False))
+    return 0
+
+
+if __name__=="__main__":
+    raise SystemExit(main())

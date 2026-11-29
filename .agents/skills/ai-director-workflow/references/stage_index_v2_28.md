@@ -21,7 +21,7 @@
 
 | 阶段 | 必读文件（除常驻外） | 条件读取 | 本阶段产物 |
 |---|---|---|---|
-| 01 剧本原子化 | `.agents/skills/01-screenplay-atomizer/SKILL.md`（43行） | — | `script_manifest.json`、`script_atoms.json`、canonical实体 |
+| 01 剧本原子化 | `.agents/skills/01-screenplay-atomizer/SKILL.md`；[场头证据](text_batch_evidence.md)和[关键源动作](source-actions.md) | — | `script_manifest.json`、`script_atoms.json`、canonical实体 |
 | 02 剧作分析+Bible（合并） | `.agents/skills/02-dramaturgy-analysis/SKILL.md`（151行，含两部分）；`references/character_voice_microperformance_knowledge_v2_20_0.md` | `references/character_state_emotion_execution_v2_23_0.md`（只首次，常驻） | `dramaturgy.json`、`01_剧本分析报告.md`、`character_performance_bible_v2_20_0.json`、`character_state_manifest.json` |
 | 03 视觉圣经+场景资产（合并） | `.agents/skills/03-visual-bible-cinematic-look/SKILL.md`（81行）；`references/lighting_material_v21.md`（84行，读一次后常驻） | `references/scene_fixed_anchor_frame_knowledge.md` | `visual_bible.json`、`02_全剧视觉圣经.md`、`asset_context.json`、每集`00_本集资产清单.md` |
 | 05 自然时长分段 | `.agents/skills/05-natural-runtime-segmentation-director/SKILL.md`（25行）；`references/natural_runtime_duration_budget_knowledge.md#1-65` | `references/natural_runtime_duration_budget_knowledge.md#66-105`（审计/报错时） | `segment_map.json`、`state/temporal_beat_graph.json` |
@@ -36,8 +36,8 @@
 | 11 分镜+11X+12（合并） | `.agents/skills/11-shot-editing-director/SKILL.md`；`references/wusui_storyboard_baseline_v2_27.md`；`references/cinematic_decision_layer_v2_21_1.md`；`.agents/skills/12-cinematography-execution-director/SKILL.md`；`references/cinematography_execution_lens_light_physics_knowledge.md` | `references/shot_information_attention_routing_knowledge.md`、`references/eye_trace_coverage_economy_knowledge.md`（11X争议时）；`references/storyboard_shot_logic_knowledge.md#1-60`（切镜拿不准时） | `shot_plan.json`、`state/cinematic_decision_state.json`、`cinematography_plan.json`；通过镜头决策检查，回写`temporal_beat_graph.json` |
 | 13B/13X-B/13Y【条件】 | `.agents/skills/13-action-vfx-director/SKILL.md`、`.agents/skills/13y-physical-response-chain-director/SKILL.md` | 仅动作/VFX片段 | 动作绑定与受力反应 |
 | 14 raw编译→门禁 | `.agents/skills/14-seedance-prompt-compiler/SKILL.md`（137行） | `references/prompt_control_budget_knowledge.md`（预算超限时） | `_tmp/raw_cards/*.raw.md`、正式卡、`state/gates_v2_28_report.json` |
-| 15/16/17 门禁与交付 | `references/hard_fail_registry_v2_21_0.md`（71行）；`.agents/skills/17-final-calibration-gate/SKILL.md` | `references/scoring_rubric.md#1-90`（评分阈值与单项最低分）；`#147-218`（争议时） | `state/gates_v2_28_report.json`读取结果、`score_state.json`、`calibration_state.json` |
-| 18 只读导出 | `.agents/skills/18-soulink-v28-export/SKILL.md`（76行）；`.agents/skills/18-soulink-v28-export/references/output-format.md` | `references/md_first_layout_v2_26.md#52-96`（站位引用复核时） | 三份交付MD、绑定视图与报告 |
+| 15/16/17 门禁与交付 | `references/hard_fail_registry_v2_21_0.md`（71行）；`.agents/skills/17-final-calibration-gate/SKILL.md` ；逐项复核[关键源动作](source-actions.md)，使用[首尾接戏](text_batch_evidence.md)复验本批变动的边界 | `references/scoring_rubric.md#1-90`（评分阈值与单项最低分）；`#147-218`（争议时） | `state/gates_v2_28_report.json`读取结果、`score_state.json`、`calibration_state.json` |
+| 18 只读导出 | `.agents/skills/18-soulink-v28-export/SKILL.md`（76行）；`.agents/skills/18-soulink-v28-export/references/output-format.md` | `references/md_first_layout_v2_26.md#52-96`（站位引用复核时） | 三份交付MD、同版文字交接、锁定接缝台账；图片制作后接实图验收 |
 
 ## 条件回合判定表（V2.28新增，可机器判定）
 

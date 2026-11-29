@@ -162,8 +162,10 @@ def main():
     cfg={
         "workflow_version":"2.27.0",
         "strict_mode":"V2.27.0",
-        "dialogue_cps":5.5,
-        "dialogue_cps_range":[5.2,5.8],
+        "dialogue_cps":6.0,
+        "dialogue_cps_range":[5.2,6.4],
+        "dialogue_cps_measured_max":7.0,
+        "dialogue_cps_measured_floor_avg":4.6,
         "dialogue_cps_locked":False,
         "dialogue_cps_policy":"RANGE_WITH_PER_TURN_EVIDENCE",
         "segmentation_policy":"SOURCE_SCENE_AND_NARRATIVE_UNIT",

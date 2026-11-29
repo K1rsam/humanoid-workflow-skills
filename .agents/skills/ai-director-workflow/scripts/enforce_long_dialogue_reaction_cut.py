@@ -28,7 +28,7 @@ SHOT_LINE_RE = re.compile(r"(?m)^镜头(\d+)：.*$")
 PAREN_RE = re.compile(r"（[^）]*）|\([^)]*\)")
 TAG_RE = finalizer.TAG_RE
 
-DEFAULT_CPS = 5.5  # V2.27 midpoint estimate; per-turn planning range is 5.2-5.8.
+DEFAULT_CPS = 6.0  # V2.31.0 planning centre; per-turn planning range is 5.2-6.4, measured shots must stay <= 7.0.
 LONG_DIALOGUE_SECONDS = 10.0
 TARGET_SHOT_SECONDS = 8.8
 MAX_SHOT_SECONDS = 10.0

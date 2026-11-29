@@ -25,7 +25,7 @@ DOMAIN_FIELDS = (
 )
 TEXT_STATUS_ALLOWED = {"TEXT_STRUCTURAL_PASS"}
 MEDIA_STATUS_ALLOWED = {"MEDIA_CONTINUITY_UNVERIFIED", "MEDIA_CONTINUITY_PASS", "NOT_APPLICABLE"}
-RELEASE_STATUS_ALLOWED = {"TEXT_READY_LAYOUT_PENDING", "READY_FOR_GENERATION", "READY_FOR_RELEASE", "RELEASED"}
+RELEASE_STATUS_ALLOWED = {"TEXT_READY", "TEXT_READY_LAYOUT_PENDING", "READY_FOR_GENERATION", "READY_FOR_RELEASE", "RELEASED"}
 CONTINUITY_CLAIM_ALLOWED = {
     "TEXT_STATE_AND_EDIT_INTERFACE_VALIDATED_MEDIA_UNVERIFIED",
     "TEXT_AND_MEDIA_CONTINUITY_VALIDATED",
@@ -241,7 +241,7 @@ def validate_domain_status(state: Path, strict: bool) -> list[dict]:
         value = status_value(merged["release_status"])
         if value not in RELEASE_STATUS_ALLOWED:
             issues.append({"code": "RELEASE_STATUS_NOT_PASS", "actual": value, "allowed": sorted(RELEASE_STATUS_ALLOWED)})
-    if status_value(merged.get("release_status")) == "TEXT_READY_LAYOUT_PENDING":
+    if status_value(merged.get("release_status")) in {"TEXT_READY", "TEXT_READY_LAYOUT_PENDING"}:
         if status_value(merged.get("media_validation_status")) != "MEDIA_CONTINUITY_UNVERIFIED":
             issues.append({"code": "PENDING_LAYOUT_CANNOT_CLAIM_MEDIA_PASS"})
         if status_value(continuity_claim) != "TEXT_STATE_AND_EDIT_INTERFACE_VALIDATED_MEDIA_UNVERIFIED":

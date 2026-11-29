@@ -7,11 +7,9 @@ import argparse
 import importlib.util
 import json
 import re
-import shutil
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 SKILLS = Path(__file__).resolve().parents[2]
 IMAGE_TYPES = {
@@ -48,12 +46,16 @@ def load_skill_module(relative_path: str):
 
 
 timing_rules = load_skill_module("ai-director-workflow/scripts/shot_timing.py")
+transaction = load_skill_module("humanoid-one-click/scripts/delivery_transaction.py")
 
 
 def project_markdown(lines: list[str], fragments: list[dict], cap: int, quality,
-                     video_aspect_ratio: str | None = None) -> tuple[str, list[str]]:
+                     video_aspect_ratio: str | None = None, waivers: dict | None = None,
+                     facts: dict | None = None) -> tuple[str, list[str]]:
     """Project actual asset references while preserving quoted source text."""
     references: dict[str, None] = {}
+    shot_bodies: list[str] = []
+    fragment_texts: list[str] = []
 
     def replace_token(match: re.Match[str]) -> str:
         if match["malformed"]:
@@ -89,7 +91,11 @@ def project_markdown(lines: list[str], fragments: list[dict], cap: int, quality,
             )
 
         prefix_found = False
+        fragment_lines = []
+        lock_line = ""
+        first_shot = ""
         for index in range(header + 1, span.stop):
+            lines[index] = BODY_TOKEN.sub(replace_token, lines[index])
             if prefix := quality.PREFIX_LINE.match(lines[index]):
                 prefix_found = True
                 opening = quality.with_opening(prefix[2])
@@ -105,14 +111,35 @@ def project_markdown(lines: list[str], fragments: list[dict], cap: int, quality,
                     ):
                         raise ValueError(f"{fragment['key']} 前缀成片画幅必须为 {video_aspect_ratio} {orientation}")
                 lines[index] = prefix[1] + opening + lines[index][prefix.end():]
+            if quality.POSITION_LOCK_LINE.match(lines[index].strip()):
+                lock_line = lines[index].strip()
+                if lock_issues := quality.audit_position_lock(lock_line):
+                    raise ValueError(f"{fragment['key']} 站位锁定 " + json.dumps(lock_issues, ensure_ascii=False))
             if shot := SHOT_LINE.fullmatch(lines[index].rstrip("\r\n")):
+                shot_bodies.append(shot[2])
+                if not first_shot:
+                    first_shot = shot[2]
                 issues = quality.audit_shot(shot[2])
                 if issues:
                     raise ValueError(f"{fragment['key']} 镜头{shot[1]} "
                                      + json.dumps(issues, ensure_ascii=False))
-            lines[index] = BODY_TOKEN.sub(replace_token, lines[index])
+            fragment_lines.append(lines[index])
+        if lock_line and first_shot:
+            if open_issues := quality.audit_opening_state_conflict(lock_line, first_shot):
+                raise ValueError(f"{fragment['key']} 站位起态与首镜冲突 " + json.dumps(open_issues, ensure_ascii=False))
+        frag_body_text = "".join(fragment_lines)
+        header_block = "".join(lines[span.start:header])
+        if tod_match := quality.TOD_LINE.search(header_block):
+            if tod_issues := quality.audit_time_of_day_mismatch(tod_match[1], frag_body_text):
+                raise ValueError(f"{fragment['key']} 场次时辰与场景图状态冲突 " + json.dumps(tod_issues, ensure_ascii=False))
+        fragment_texts.append(frag_body_text)
         if video_aspect_ratio is not None and not prefix_found:
             raise ValueError(f"{fragment['key']} 缺少注明成片画幅的前缀")
+    # A text-stage deferral cannot approve an image or suppress a final delivery error.
+    if doc_issues := quality.audit_document_quality(shot_bodies, fragment_texts):
+        raise ValueError("整本分镜文字质量门禁未通过 " + json.dumps(doc_issues, ensure_ascii=False))
+    if facts and (issues := quality.audit_visual_facts(fragment_texts, facts)):
+        raise ValueError("分镜与实图矛盾 " + json.dumps(issues[:8], ensure_ascii=False))
     if not references:
         raise ValueError("最终 MD 没有可解析的图片引用")
     return "".join(lines), list(references)
@@ -170,58 +197,48 @@ def collect_referenced_images(references: list[str], images: dict[str, ApprovedI
 
 def verify_delivery(folder: Path, name: str, markdown: bytes,
                     images: list[ApprovedImage], file_digest) -> None:
-    expected = {image.path.name: image.digest for image in images}
-    picture_folder = folder / "引用图片"
-    if (
-        {entry.name for entry in folder.iterdir()} != {name, "引用图片"}
-        or not (folder / name).is_file()
-        or (folder / name).read_bytes() != markdown
-        or not picture_folder.is_dir()
-        or {entry.name for entry in picture_folder.iterdir()} != expected.keys()
-    ):
-        raise ValueError(f"交付目录与本版不一致 {folder}")
-    for filename, digest in expected.items():
-        picture = picture_folder / filename
-        if not picture.is_file() or file_digest(picture) != digest:
-            raise ValueError(f"交付图片与已审版本不一致 {picture}")
+    transaction.validate_tree(folder, transaction.snapshot_for(name, markdown, images), file_digest)
 
 
-def publish(folder: Path, name: str, markdown: bytes, images: list[ApprovedImage], file_digest) -> None:
-    if folder.exists():
-        verify_delivery(folder, name, markdown, images, file_digest)
-        return
-    folder.parent.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(dir=folder.parent, prefix=".交付校验-") as scratch:
-        staged = Path(scratch) / "交付"
-        pictures = staged / "引用图片"
-        pictures.mkdir(parents=True)
-        (staged / name).write_bytes(markdown)
-        for image in images:
-            shutil.copyfile(image.path, pictures / image.path.name)
-        verify_delivery(staged, name, markdown, images, file_digest)
-        staged.rename(folder)
+def publish(folder: Path, name: str, markdown: bytes, images: list[ApprovedImage], file_digest,
+            previous: dict | None = None) -> dict:
+    return transaction.publish_incremental(folder, name, markdown, images, file_digest, previous)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source", required=True, type=Path)
+    parser.add_argument("--source", type=Path)
     parser.add_argument("--layout-plan", type=Path, help="启用站位图时提供已审定的计划，默认使用文字锚点")
-    parser.add_argument("--manifest", required=True, type=Path)
-    parser.add_argument("--title", required=True)
+    parser.add_argument("--manifest", type=Path)
+    parser.add_argument("--title")
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--cap", type=int, default=timing_rules.MAXIMUM_SEGMENT_SECONDS)
     parser.add_argument("--project-config", type=Path, help="开工锁定的导演配置，核对站位模式、成片画幅与片长范围")
+    parser.add_argument("--gate-waivers", type=Path, help="兼容旧文字阶段待办记录；成品核验须通过全部硬门禁")
+    parser.add_argument("--facts", type=Path, help="已审实图外观表 visual_facts.json")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--verify-only", action="store_true", help="在原路径核验绑定与审图证据，仅输出 JSON")
+    mode.add_argument("--recover-only", action="store_true", help="只恢复中断的发布，只需 --output")
+    parser.add_argument("--previous-receipt", type=Path, help="无发布台账的旧包首次修订时提供旧验收快照 JSON")
     args = parser.parse_args()
     if not timing_rules.MINIMUM_SEGMENT_SECONDS <= args.cap <= timing_rules.MAXIMUM_SEGMENT_SECONDS:
         parser.error(f"--cap 必须在 {timing_rules.MINIMUM_SEGMENT_SECONDS}–{timing_rules.MAXIMUM_SEGMENT_SECONDS} 秒")
-    title = WINDOWS_INVALID.sub("－", args.title).strip(" .")
-    if not title:
-        parser.error("--title 需要有效剧名")
+    if not args.recover_only and not all((args.source, args.manifest, args.title)):
+        parser.error("核验及发布需要 --source、--manifest、--title")
 
     try:
+        records = load_skill_module("gpt-image25-asset-workflow/scripts/validate_records.py")
+        output = args.output.absolute()
+        if args.recover_only:
+            with transaction.locked(output) as state:
+                recovered = transaction.recover(output, state, records.file_digest)
+            print(json.dumps({"status": "PASS", "recovered": recovered}))
+            return 0
+        title = WINDOWS_INVALID.sub("－", args.title).strip(" .")
+        if not title:
+            raise ValueError("--title 需要有效剧名")
         director = load_skill_module("ai-director-workflow/scripts/apply_layout_bindings_v2_26.py")
         quality = load_skill_module("ai-director-workflow/scripts/humanoid_prompt_quality.py")
-        records = load_skill_module("gpt-image25-asset-workflow/scripts/validate_records.py")
         cap = args.cap
         video_aspect_ratio = None
         if args.project_config is not None:
@@ -247,21 +264,41 @@ def main() -> int:
         if layout_report is None:
             lines = [director.render_catalog(line, []) if line.startswith(("场景：", "人物：", "道具：")) else line
                      for line in lines]
-        markdown, references = project_markdown(lines, fragments, cap, quality, video_aspect_ratio)
+        fact_path = args.facts
+        if fact_path is None:
+            candidates = [p.parent / "visual_facts.json" for p in (args.project_config, args.manifest) if p]
+            fact_path = next((p for p in candidates if p.is_file()), None)
+        facts = records.load(fact_path) if fact_path is not None else {}
+        if (not isinstance(facts, dict) or
+                any(not isinstance(row, dict) or not isinstance(row.get("absent", []), list)
+                    or any(not isinstance(item, str) or not item for item in row.get("absent", []))
+                    for row in facts.values())):
+            raise ValueError("实图外观表须为以逻辑引用名为键、含可选 absent 字符串数组的对象")
+        markdown, references = project_markdown(lines, fragments, cap, quality, video_aspect_ratio,
+                                                quality.load_waivers(args.gate_waivers), facts)
         images = index_approved_images(args.manifest, layout_report, records)
         selected = collect_referenced_images(references, images)
-        output = args.output.resolve()
         md_name = f"{title}_全剧提示词_最终版.md"
-        publish(output, md_name, markdown.encode("utf-8"), selected, records.file_digest)
-        print(json.dumps({
+        md_bytes = markdown.encode("utf-8")
+        summary = {
             "status": "PASS",
-            "md": str(output / md_name),
-            "image_directory": str(output / "引用图片"),
             "segments": len(fragments),
             "unique_references": len(references),
             "images": len(selected),
             "layout_images": len(layout_report["verified_files"]) if layout_report is not None else 0,
-        }, ensure_ascii=False))
+        }
+        if args.verify_only:
+            summary.update(mode="verify-only", source_sha256=transaction.digest(source),
+                           snapshot=transaction.snapshot_for(md_name, md_bytes, selected),
+                           bindings={ref: str(images[ref].path.resolve()) for ref in references}, images_written=0)
+        else:
+            previous = None
+            if args.previous_receipt:
+                receipt = transaction.read_json(args.previous_receipt)
+                previous = transaction.validate_snapshot(receipt.get("snapshot", receipt) if isinstance(receipt, dict) else receipt)
+            summary.update(publish(output, md_name, md_bytes, selected, records.file_digest, previous),
+                           mode="published", md=str(output / md_name), image_directory=str(output / "引用图片"))
+        print(json.dumps(summary, ensure_ascii=False))
         return 0
     except (ValueError, OSError, KeyError, TypeError, ImportError) as exc:
         print(json.dumps({"status": "FAIL", "error": str(exc)}, ensure_ascii=False), file=sys.stderr)

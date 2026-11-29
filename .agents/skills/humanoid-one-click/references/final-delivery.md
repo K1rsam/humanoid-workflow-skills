@@ -18,7 +18,7 @@
 
 ## 首批联调和正式交付
 
-- 从首批图齐的场次取真实样段。优先覆盖本剧实际存在的连续对白、听者反应、关键持物、续段起止和小数镜长。用同版工作区的真源、正式卡、时序节拍及已采用实图运行卡片编译、时序门禁、自然时间表和本项目导出。检查一条源对白、一处具体动作、一个段间接戏点和对应引用能从底稿追到产物。样段通过后沿同一入口扩批。
+- 全部文字已审定、进入制图阶段后，从首批图齐的场次取真实样段。优先覆盖连续对白、听者反应、关键持物、续段起止和小数镜长。对同一版真源、正式卡、时序节拍及已采用实图运行只读图文核验 `--verify-only`。沿一条源对白、一处具体动作、一个段间接戏点追到实图，样段通过后沿同一入口扩批。图文联调始终读取已采用图的原路径。
 - 对全量稿从原生产目录运行正式校验。用同一锁定稿的卡片、时序报告和引用清单发布，阶段证据保留版本与哈希。先生成时序报告，再将该报告列入发布清单并签发。样段、单项校验和部分集数闭环分别留在工作区。剧本范围、正式门禁和图片闭环齐备后，才把同版 MD 和引用图片作为整剧成品交付。
 
 ## 运行导出和复核
@@ -26,14 +26,23 @@
 从项目根使用可导入 Pillow 的本机 Python 执行 [export_delivery.py](../scripts/export_delivery.py)。`$skillsRoot` 为开工选定的 `skills_root`，按当前安装版执行时可用 `.agents/skills`。按本机环境选择 Python 命令，参数传入工作区实际路径。
 
 ```powershell
-python -X utf8 "$skillsRoot/humanoid-one-click/scripts/export_delivery.py" --source 已锁定基础分镜.md --manifest asset_manifest.json --project-config "实际导演项目/state/project_config.json" --title "剧名" --output "交付/剧名"
+$exporter = "$skillsRoot/humanoid-one-click/scripts/export_delivery.py"
+$inputs = @("--source", "已锁定基础分镜.md", "--manifest", "asset_manifest.json", "--project-config", "实际导演项目/state/project_config.json", "--title", "剧名", "--output", "交付/剧名")
+$audit = python -B -X utf8 $exporter @inputs --verify-only
+if ($LASTEXITCODE) { throw "图文核验未通过，见标准错误" }
+$audit | Set-Content -LiteralPath "实际导演项目/state/binding_check.json" -Encoding utf8
+# 两阶段都验收通过，首次发布或原位修订
+python -B -X utf8 $exporter @inputs
 ```
 
 - `--source` 使用导演的 `build_natural_timeline.py` 生成并经 `validate.py` 检查的未适配基础 MD。最终审改之后重锁源 MD 和哈希，再导出。
 - 文字锚点模式直接消费已校验的基础 MD，旧版已绑定站位图的视图须回到对应的基础 MD。明确启用站位图时追加 `--layout-plan layout_plan.json`，使用导演 [站位适配器](../../ai-director-workflow/scripts/apply_layout_bindings_v2_26.py) 的 V2.27 计划结构，登记集、场、片定位和已审图证据。
 - `--manifest` 使用剧本生图的 [V2 资产清单](../../gpt-image25-asset-workflow/schemas/asset_manifest.schema.json)。`canonical_name` 使用无类别前缀、无类型尾码的完整逻辑名，`export_name` 根据 `asset_kind` 拼一次类别前缀。剧本原文带前缀时保留原文到逻辑名的映射。工作区中经实审采用的基础图用最终规范文件名保存，资产状态、`final_image` 与审图证据锚定该采用副本，成品目录的导出结果另记。所有路径按原包约定相对各自记录或为绝对路径。站位图由站位计划登记。
 - `--project-config` 使用开工锁定的导演项目配置。`TEXT_ANCHOR` 配置下导出器拒收站位图计划。逐片核对前缀的成片画幅及整数片长。Seedance 2.0 为 4–15 秒，Seedance 2.5 为 4–30 秒。短于 4 秒或超过已锁上限的片段返回导演 05 调整片界，重验后再导出。沿用旧版导出命令时按模型传 `--cap N`。同时传配置和 `--cap` 时使用较低上限。
-- `--output` 是这次成品的整包目录。程序按最终正文显式的 CH/SC/PR 引用收集图片并去重，检查实际 PNG、参考图横屏 16:9、映射、哈希、无漏图无多余。同路径同一套结果可重复复核。若与已有成品有区别，在交付根选择一个新的中文修订目录，再运行一次。确认输出 JSON 的 `status` 为 `PASS`，核对两个实际交付路径，保存在工作区并更新工作流状态。
-- 已交付旧版若只需补引用标记，将原 MD 备份到工作区。按片段正文核对有效引用与原交付图片，逐处修成一个 `@`，保持原路径和其余文字。复核图片映射及哈希后更新交付验收记录。
+- `--verify-only` 根据原路径核验正式图的审核证据、文件哈希、PNG、横幅和正文绑定，向标准输出返回源稿及投影 MD 哈希、引用到原图的映射、逐图哈希和错误信息。失败返回非零。工作区如需保留报告，只更新当前核验 JSON。文字模式以阶段交接验收为准，待图条目留给后续制图。
+- `--facts` 接已审实图外观表 `visual_facts.json`。省略时按导演配置目录、图片清单目录依次查找。按实际交付图核对人物、持物、服装和光线；矛盾回到相应镜头或图片修复。文字阶段的 `--gate-waivers` 只作历史待办，成品需满足全部硬门禁。
+- `--output` 为稳定的正式项目目录。首发写出最终 MD 与扁平图片目录。修订时先复核上次签发的目录及哈希，同名的未变图片保留原文件；只暂存新增及改变的文件，图片先落位、切换 MD 后再移除本轮不再引用的图片。仅本轮受影响的旧文件进入临时回滚区。检查 JSON 的 `images_written`、`images_removed`、`md_written` 和 `status`。只改文字时写图数为零。新增发布期间出现额外用户文件、外部改图或重定向时保留原件并返回错误。
+- 交付目录同级的 `.humanoid-publish/<项目键>/current.json` 保留一份当前发布回执与跨进程写锁。中断后下次发布优先恢复已有事务。仅恢复时运行 `python -B -X utf8 $exporter --recover-only --output "交付/剧名"`。文件逐个原子替换，获取成套文件的消费者以本轮 PASS 回执为准。成功后回收本轮临时回滚件。同一目录通过同一导出器串行写入。
+- 已交付旧包与本次结果逐字节一致时自动建立回执。旧包需要首次原位修订时，使用旧审核输入的只读核验 JSON 或旧签发快照作 `--previous-receipt`。旧 MD 名称和全部图片名及哈希须与现有交付逐项吻合；缺少归属凭证的历史目录保留，补核旧版本后继续。手工更名及补 `@` 也经过同一原位发布入口。
 - 交付前核对集号覆盖等于锁定的剧本范围，确认导演语义审改、实图验收以及所有引用的文件闭环均完成。缺图保持待图并进入补图流程，交付只采用已实审的对应图片。程序做文件与结构检查。平台导入和视频连续性只有实测才记通过。
 - 选用即梦时，按 [积分汇报](dreamina-batch.md#积分汇报) 使用本轮已有的 CLI 回执，随两个交付路径说明已确认的净消耗。只有报价时写明已提交任务的报价合计与结算状态。积分记录留在工作区，成品目录只含最终 MD 和引用图片。

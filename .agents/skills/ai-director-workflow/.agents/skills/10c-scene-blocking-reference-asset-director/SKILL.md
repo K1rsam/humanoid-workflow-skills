@@ -7,7 +7,7 @@ metadata:
   status: production-conditional
 ---
 
-V2.27接入：先读取技能包根`references/pacing_v21.md`与`references/md_first_layout_v2_26.md`。约500字对应约60秒，中文对白5.2—5.8字/秒，原场次边界默认保留；先完成MD与站位需求，再按授权补图。文字阶段实图Gate可PENDING，绑定阶段补齐适用证据，站位图变化不自动触发片界。
+V2.27接入：先读取技能包根`references/pacing_v21.md`与`references/md_first_layout_v2_26.md`。约500字对应约60秒，中文对白6.0字/秒中心（5.2–6.4字/秒，快不超7.0字/秒），原场次边界默认保留；先完成MD与站位需求，再按授权补图。文字阶段实图Gate可PENDING，绑定阶段补齐适用证据，站位图变化不自动触发片界。
 
 
 # Skill 10C：Scene Blocking Reference Asset Director（V2.19）

@@ -13,8 +13,8 @@ B = fmt.BUILDER
 
 class PacingV21Tests(unittest.TestCase):
     def test_speech_estimate_midpoint_and_no_punctuation_wait(self):
-        self.assertAlmostEqual(12 / 5.5, speech_seconds('甲乙丙丁戊己庚辛壬癸子丑'))
-        self.assertAlmostEqual(12 / 5.5, speech_seconds('甲乙，丙丁。戊己！庚辛？壬癸；子丑'))
+        self.assertAlmostEqual(12 / 6.0, speech_seconds('甲乙丙丁戊己庚辛壬癸子丑'))
+        self.assertAlmostEqual(12 / 6.0, speech_seconds('甲乙，丙丁。戊己！庚辛？壬癸；子丑'))
 
     def test_missing_author_time_is_not_reconstructed_from_words(self):
         text = compact_card(2, 3).replace('时长：2秒\n', '').replace('时长：3秒\n', '')

@@ -33,17 +33,22 @@ def version_key(version: str) -> tuple[int, ...]:
 
 
 def bundle_version(root: Path) -> str:
+    versions = {}
     for name in SKILLS:
-        if not (root / name / "SKILL.md").is_file():
+        path = root / name / "SKILL.md"
+        if not path.is_file():
             raise ValueError(f"技能包缺少 {name}/SKILL.md")
-    document = (root / SKILLS[0] / "SKILL.md").read_text(encoding="utf-8-sig")
-    frontmatter = document.split("---", 2)
-    if len(frontmatter) != 3 or frontmatter[0].strip():
-        raise ValueError("缺少一键工作流的版本元数据")
-    match = re.search(r'(?m)^ +version: *"?(\d+\.\d+\.\d+)"? *$', frontmatter[1])
-    if not match:
-        raise ValueError("缺少一键工作流的版本号")
-    return match[1]
+        header = path.read_text(encoding="utf-8-sig").split("---", 2)
+        if len(header) != 3 or header[0].strip():
+            raise ValueError(f"缺少 {name} 的版本元数据")
+        field = "version" if name == SKILLS[0] else "humanoid_release"
+        match = re.search(rf'(?m)^ +{field}: *"?(\d+\.\d+\.\d+)"? *$', header[1])
+        if not match:
+            raise ValueError(f"缺少 {name} 的套件版本号")
+        versions[name] = match[1]
+    if len(set(versions.values())) != 1:
+        raise ValueError(f"三个入口不是同一发布组 {versions}")
+    return versions[SKILLS[0]]
 
 
 def cached_release(root: Path) -> dict | None:
@@ -112,7 +117,11 @@ def install_archive(payload: bytes, cache: Path, version: str, commit: str) -> P
 
 def check_update(installed: Path) -> dict:
     root = installed
-    version = bundle_version(installed)
+    local_error = None
+    try:
+        version = bundle_version(installed)
+    except UPDATE_ERRORS as exc:
+        version, local_error = "0.0.0", str(exc)
     cache = installed.parent / CACHE_DIR
     status = "current"
     reason = None
@@ -138,6 +147,8 @@ def check_update(installed: Path) -> dict:
     except UPDATE_ERRORS as exc:
         status = "fallback"
         reason = str(exc)
+    if root == installed and local_error:
+        raise ValueError(f"缺少完整可用的三件套：{local_error}；{reason or status}")
     return {
         "status": status,
         "version": version,

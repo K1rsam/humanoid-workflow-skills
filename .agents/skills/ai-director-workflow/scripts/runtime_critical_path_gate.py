@@ -14,6 +14,7 @@ import re
 from decimal import Decimal
 from pathlib import Path
 
+from humanoid_prompt_quality import spoken_units
 from shot_timing import MAXIMUM_SEGMENT_SECONDS, MINIMUM_SEGMENT_SECONDS, SHOT_SECONDS, project_segment_cap
 AXES = ("floor", "preferred", "ceiling")
 EVIDENCE = {"DIRECTOR_ESTIMATE", "USER_ESTIMATE", "VOICE_REHEARSAL", "VIDEO_MEASURED"}
@@ -252,6 +253,15 @@ def evaluate(data, *, strict_contract=False, pacing_v21=False, project_cap=MAXIM
                         issue("EVENT_PHASE_COUNTED_TWICE", f"{sid}/{s['id']}", phase, hard=True)
                     phases.add(phase)
                 measured = shot_runtime(s)
+                if pacing_v21:
+                    for beat in s["beats"]:
+                        if beat["kind"] != "speech" or not re.search(r"[\u3400-\u9fff]", beat["verbatim"]):
+                            continue
+                        units = spoken_units(beat["verbatim"])
+                        seconds = beat["seconds"]["preferred"]
+                        if Decimal(units) > 7 * Decimal(str(seconds)):
+                            issue("SPEECH_WINDOW_OVER_7_CPS", f"{sid}/{s['id']}/{beat['id']}",
+                                  f"{units}字的发音窗口仅{seconds}秒", hard=True)
                 speech_seconds = sum(b["seconds"]["preferred"] for b in s["beats"] if b["kind"] == "speech")
                 if not pacing_v21 and speech_seconds > 10:
                     issue("DIALOGUE_VISUAL_HOLD_OVER_10S", f"{sid}/{s['id']}", hard=True)

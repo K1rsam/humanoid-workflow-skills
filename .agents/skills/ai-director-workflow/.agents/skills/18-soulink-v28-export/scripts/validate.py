@@ -15,7 +15,7 @@ import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "scripts"))
-from humanoid_prompt_quality import without_literal_text
+from humanoid_prompt_quality import STATION_FRAMING, without_literal_text
 
 
 SECTIONS = (
@@ -225,7 +225,7 @@ def _validate_compact_body(body: list[Line], duration_value: str, allowed_people
             if "场景主光必须来自日光、窗光、烛火、月光或画内现代灯具" in line.text:
                 errors.append(Diagnostic(line.number, "前缀仍使用旧版泛化灯光模板"))
         if line.text.startswith("站位锁定："):
-            if re.search(r"摄影机|dirty\s*OTS|clean\s*single|关系单人近景|过肩关系近景|中景|近景|全景", line.text, re.IGNORECASE):
+            if STATION_FRAMING.search(line.text):
                 errors.append(Diagnostic(line.number, "站位锁定只能写物理状态，禁止混入景别或摄影机术语"))
             if re.search(r"CH\](?:（[^）]+）)?(?:os|vo)?：[^；]{4,}[，。！？!?]", line.text, re.IGNORECASE):
                 errors.append(Diagnostic(line.number, "站位锁定禁止复制对白"))
@@ -244,7 +244,7 @@ def _validate_compact_body(body: list[Line], duration_value: str, allowed_people
             if "开镜未入画" in line.text and not re.search(r"镜头\d+(?:按剧本)?从.+进入并落位于", line.text):
                 errors.append(Diagnostic(line.number, "未入画人物必须写明首次入场镜号、入口和落点"))
         for name in re.findall(r"@\[([^\[\]\r\n]+)CH\]", visual):
-            if name not in allowed:
+            if name.removeprefix("角色-") not in allowed:
                 errors.append(Diagnostic(line.number, f"人物标签“{name}CH”未使用人物行中的完整状态名"))
         if SHOT_DURATION.fullmatch(line.text):
             errors.append(Diagnostic(line.number, "逐镜正文禁止“时长：N秒”；须改为连续累计时间段，如“0-7秒：”"))
@@ -302,7 +302,7 @@ def _validate_compact_body(body: list[Line], duration_value: str, allowed_people
                 errors.append(Diagnostic(line.number, f"人物自然显示名“{display_name}”在同一片段内重复，须用状态限定名消歧"))
             binding_people.append(handle_name)
             character_aliases[handle_name] = display_name
-            if handle_name not in allowed:
+            if handle_name.removeprefix("角色-") not in allowed:
                 errors.append(Diagnostic(line.number, f"人物绑定“{handle_name}CH”未使用人物行中的完整状态名"))
         else:
             seen_scene_binding = True
@@ -311,7 +311,7 @@ def _validate_compact_body(body: list[Line], duration_value: str, allowed_people
     if len(scene_bindings) != 1:
         where = binding_lines[-1] if binding_lines else body[0]
         errors.append(Diagnostic(where.number, "每个片段必须且只能有一行场景SC绑定"))
-    elif scene_name is not None and scene_bindings[0] != scene_name:
+    elif scene_name is not None and scene_bindings[0].removeprefix("场景-") != scene_name:
         errors.append(Diagnostic(binding_lines[-1].number, "场景SC绑定必须与本场“场景：”完整状态名一致"))
     if binding_lines and scene_bindings and not binding_lines[-1].text.endswith("SC]。"):
         errors.append(Diagnostic(binding_lines[-1].number, "场景SC绑定必须是前缀前的最后一条资产绑定"))
@@ -470,9 +470,9 @@ def _script(lines: list[Line], errors: list[Diagnostic]) -> dict[str, dict[str, 
                 value, index = result
                 _references(value, field, lines[index - 1], references, errors)
                 if field == "人物":
-                    allowed_people = _split_names(value, field, lines[index - 1], errors)
+                    allowed_people = [name.removeprefix("角色-") for name in _split_names(value, field, lines[index - 1], errors)]
                 elif field == "场景":
-                    scene_name = value
+                    scene_name = value.removeprefix("场景-")
             fragment_count = 0
             while (index < len(lines) and _episode_number(lines[index].text) is None
                    and SHOT.fullmatch(lines[index].text) is None):

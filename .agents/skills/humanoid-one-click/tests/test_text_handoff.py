@@ -1,0 +1,195 @@
+"""Regression tests for text-only handoff, package mobility and stale inputs."""
+import copy
+import shutil
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+from argparse import Namespace
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import text_handoff as handoff
+
+
+STORY = """**【标准化剧本】**
+
+第1集
+1-1
+场景：柜台日间
+人物：掌柜冬装
+道具：无
+片段1
+时长：4秒
+日 内
+片段正文：
+掌柜是@[掌柜冬装CH]。
+柜台是@[柜台日间SC]。
+前缀：全程无BGM，无字幕。9:16竖屏仿真人，木窗落光，保留算盘木珠碰撞声。
+站位锁定：掌柜@[掌柜冬装CH]坐在画左木柜里侧，右手搭着账页下沿。
+0-4秒：
+镜头1：中近景从柜台一侧拍掌柜@[掌柜冬装CH]低头核账，右手指腹停在末行，左手压住账角；木珠在柜外响了一声。
+"""
+
+class TestHandoff(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        def file(name, data):
+            p=self.root/name
+            p.write_bytes(handoff.packed(data) if not isinstance(data,str) else data.encode())
+            return p
+        self.file=file
+        self.story=file("locked.md", STORY)
+        self.source=file("原文.txt","第1集\n掌柜核账，右指停在末行，左手压账。柜外算盘响。")
+        self.config=file("config.json",dict(locked=True,project_title="掌柜",asset_medium="live_action",
+                         model="Seedance 2.5",layout_workflow="TEXT_ANCHOR",aspect_ratio="9:16",
+                         asset_aspect_ratio="16:9",episodes=[1],aesthetic_direction="市井冬日写实",
+                         reference_purpose="无外部素材",image_aesthetic_profile="project"))
+        self.rows=[
+            dict(asset_id="C2",reference="掌柜冬装CH",depends_on=["掌柜母版CH"],prompt="身形敦实，棉袄，五官随已确认母版。"),
+            dict(asset_id="S1",reference="柜台日间SC",depends_on=[],prompt="街边店铺的固定柜台，右侧木窗照入晨光。"),
+            dict(asset_id="C1",reference="掌柜母版CH",depends_on=[],prompt="掌柜，银灰短发，面部轮廓方正。"),
+        ]
+        self.batch=file("rows.json",self.rows)
+        self.review_data=dict(status="PASS",findings=[],source_sha256=handoff.digest(self.source.read_bytes()),
+                              episodes=[1],storyboard_sha256=handoff.digest(self.story.read_bytes()))
+        self.review=file("review.json",self.review_data)
+        self.args=Namespace(storyboard=self.story,config=self.config,choices=None,source=self.source,
+                            review=[self.review],batch=self.batch,registry=None,layout_plan=None,output=self.root/"包")
+
+    def test_moves_offline_and_validates_projected_assets_and_parent_only_master(self):
+        record=handoff.freeze(self.args)
+        self.assertEqual(record,handoff.freeze(self.args))
+        moved=Path(shutil.move(self.args.output,self.root/'接收端'))
+        self.source.unlink()
+        self.config.unlink()
+        self.assertEqual(record,handoff.check_files(moved,record['sha256']))
+        rows=handoff.load(moved/handoff.QUEUE)
+        by_ref={r["reference"]:r for r in rows}
+        self.assertEqual(([],[1]),(by_ref["掌柜母版CH"]["episodes"],by_ref["掌柜母版CH"]["required_for_episodes"]))
+        self.assertLess(rows.index(by_ref["掌柜母版CH"]),rows.index(by_ref["掌柜冬装CH"]))
+        self.assertEqual(sorted(p.name for p in moved.glob("*.md")),sorted([handoff.MD,handoff.PROMPTS,handoff.INDEX]))
+        self.assertFalse(list(moved.rglob("*.png")))
+        self.assertEqual(handoff.load(moved/handoff.CONFIG)["image_route"],"DEFERRED")
+
+    def test_foreign_episode_and_mismatched_prompt_review(self):
+        self.file("review.json",{**self.review_data,"episodes":[3]})
+        with self.assertRaisesRegex(ValueError,"集数"): handoff.freeze(self.args)
+        self.file("review.json",{**self.review_data,"storyboard_sha256":"0"*64})
+        with self.assertRaisesRegex(ValueError,"已变化"): handoff.freeze(self.args)
+
+    def test_missing_parent_or_referenced_image_and_cycle(self):
+        for rows in (self.rows[:2],self.rows[1:],[{**self.rows[2],"depends_on":["掌柜冬装CH"]},*self.rows[:2]]):
+            self.file("rows.json",rows)
+            with self.assertRaises(ValueError): handoff.freeze(self.args)
+            self.assertFalse(self.args.output.exists())
+
+    def test_double_reference_and_false_episodes_rejected(self):
+        bad=STORY.replace("掌柜是@[","掌柜是@@[")
+        self.file("locked.md",bad)
+        self.file("review.json",{**self.review_data,"storyboard_sha256":handoff.digest(self.story.read_bytes())})
+        with self.assertRaises(ValueError): handoff.freeze(self.args)
+        self.file("locked.md",STORY)
+        self.file("review.json",self.review_data)
+        self.file("rows.json",[{**self.rows[0],"episodes":[2]},*self.rows[1:]])
+        with self.assertRaisesRegex(ValueError,"实际"): handoff.freeze(self.args)
+
+    def test_wrong_file_digest_and_manifest_escape(self):
+        record=handoff.freeze(self.args)
+        output=self.args.output
+        (output/handoff.QUEUE).write_bytes(b"[]")
+        with self.assertRaisesRegex(ValueError,"校验失败"): handoff.check_files(output)
+        info=handoff.load(output/handoff.MANIFEST)
+        info["files"]["../原文.txt"]=info["files"][handoff.MD]
+        (output/handoff.MANIFEST).write_bytes(handoff.packed(info))
+        with self.assertRaisesRegex(ValueError,"非合同路径"): handoff.check_files(output)
+        with self.assertRaisesRegex(ValueError,"回执"): handoff.check_files(output,record["sha256"])
+
+    def test_range_four_accepted_seedance_two_over_15_rejected(self):
+        data=handoff.load(self.config)
+        self.file("config.json",{**data,"model":"Seedance 2.0","effective_card_cap":15})
+        self.assertEqual(handoff.freeze(self.args)["state"],"TEXT_READY")
+        self.file("locked.md",STORY.replace("时长：4秒","时长：16秒").replace("0-4秒","0-16秒"))
+        self.file("review.json",{**self.review_data,"storyboard_sha256":handoff.digest(self.story.read_bytes())})
+        with self.assertRaisesRegex(ValueError,"片长"): handoff.freeze(self.args)
+
+    def test_explicit_layout_and_legacy_parent_ids(self):
+        data=handoff.load(self.config)
+        self.file("config.json",{**data,"layout_workflow":"MD_FIRST_DEMAND_BASED"})
+        with self.assertRaisesRegex(ValueError,"计划"): handoff.freeze(self.args)
+        plan=dict(version="2.27.0",dialogue_cps=6,source_md_sha256=self.review_data["storyboard_sha256"],
+                  segments=[dict(segment_id="1A",episode=1,scene="1-1",fragment=1,need="OPTIONAL",reason="测试开镜布局",layout_id="L")],
+                  layouts=[dict(layout_id="L",asset_name="场景-柜门开镜线稿",status="PENDING",
+                                prompt="白底黑线。掌柜坐画左柜内，右手在账页下沿。",depends_on=["掌柜冬装CH","柜台日间SC"])])
+        self.args.layout_plan=self.file("plan.json",plan)
+        base=copy.deepcopy(self.rows)
+        registry=[]
+        for row in base:
+            parent=row.pop("depends_on")
+            registry.append(dict(reference_tag=row["reference"],asset_id=row["asset_id"],parent_asset_id="C1" if parent else None))
+        self.args.registry=self.file("registry.json",{"assets":registry})
+        self.file("rows.json",base)
+        record=handoff.freeze(self.args)
+        self.assertTrue((self.args.output/handoff.PLAN).exists())
+        self.assertEqual(handoff.check_files(self.args.output)["sha256"],record["sha256"])
+
+    def test_changed_source_and_overlapping_reviews(self):
+        self.source.write_bytes(b"another source")
+        with self.assertRaisesRegex(ValueError,"已变化"): handoff.freeze(self.args)
+        self.review_data["source_sha256"]=handoff.digest(self.source.read_bytes())
+        self.file("review.json",self.review_data)
+        self.args.review.append(self.review)
+        with self.assertRaisesRegex(ValueError,"集数"): handoff.freeze(self.args)
+
+    def test_multi_batch_review_digest_survives_new_machine_line_endings(self):
+        story=STORY+STORY.split("第1集")[1].replace("1-1","2-1")
+        story=story.replace("2-1\n","第2集\n2-1\n")
+        self.file("locked.md",story)
+        self.file("config.json",{**handoff.load(self.config),"episodes":[1,2]})
+        parts=handoff.episode_parts(story)
+        self.args.review=[]
+        for ep in (1,2):
+            receipt={**self.review_data,"episodes":[ep],"storyboard_sha256":handoff.scope_hash(parts,[ep])}
+            self.args.review.append(self.file(f"review{ep}.json",receipt))
+        record=handoff.freeze(self.args)
+        self.assertEqual(record["episodes"],2)
+
+    def test_replace_resigned_packet_with_verified_recovery(self):
+        old=handoff.freeze(self.args)
+        self.file("locked.md", STORY.replace("木窗落光","木窗映光"))
+        self.file("review.json",{**self.review_data,"storyboard_sha256":handoff.digest(self.story.read_bytes())})
+        with self.assertRaisesRegex(ValueError,"replace-sha256"): handoff.freeze(self.args)
+        self.args.replace_sha256=old["sha256"]
+        rename=Path.rename
+        def interrupt(path,target):
+            if path.name=="text-next":
+                raise OSError("interrupted")
+            return rename(path,target)
+        with patch.object(Path,"rename",interrupt),self.assertRaises(OSError):
+            handoff.freeze(self.args)
+        self.assertEqual(handoff.check_files(self.args.output)["sha256"],old["sha256"])
+        new=handoff.freeze(self.args)
+        self.assertNotEqual(old["sha256"],new["sha256"])
+        self.assertFalse(list(self.root.rglob("text-previous")))
+        self.assertFalse(list(self.root.rglob("text-next")))
+        self.assertFalse(list(self.root.rglob("text-publish.json")))
+
+    def test_protect_foreign_directory_and_outdated_hash(self):
+        self.args.output.mkdir()
+        note=self.args.output/"笔记.txt"
+        note.write_bytes(b"private")
+        with self.assertRaises((OSError,ValueError)): handoff.freeze(self.args)
+        self.assertEqual(note.read_bytes(),b"private")
+
+    def test_external_pictures_are_content_addressed(self):
+        self.rows[0]["reference_assets"]=["leader"]
+        self.file("rows.json",self.rows)
+        with self.assertRaisesRegex(ValueError,"来源哈希"): handoff.freeze(self.args)
+        self.file("config.json",{**handoff.load(self.config),"reference_assets":[
+            {"id":"leader","sha256":"a"*64,"purpose":"外形与年龄参照"}]})
+        self.assertEqual(handoff.freeze(self.args)["base_assets"],3)
+
+if __name__=="__main__":
+    unittest.main()

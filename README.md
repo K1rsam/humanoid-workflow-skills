@@ -2,19 +2,21 @@
 
 在新电脑的 Codex 中打开目标项目，把这一行发给它。
 
-> 请按 README 将 Humanoid V1.3.0 的三个 Skill 一起安装到当前项目，并启用后续自动更新。https://github.com/K1rsam/humanoid-workflow-skills
+> 请读取这个仓库的 README，把同一正式 Release 的三个 Skill 安装到当前项目，之后调用时自动检查更新。https://github.com/K1rsam/humanoid-workflow-skills
 
 ## 给 Codex 的安装步骤
 
-1. 以当前项目根目录为安装目标。将 [V1.3.0 源码 ZIP](https://codeload.github.com/K1rsam/humanoid-workflow-skills/zip/c2f9ed3e14bcddbd5142ca04d206eb0a7487640d) 下载并解压到临时目录。以该发布版本的完整目录为准。也可用 Git 检出 `v1.3.0`。
+1. 以当前项目根目录为安装目标。将 [V2.0.0 源码 ZIP](https://github.com/K1rsam/humanoid-workflow-skills/archive/refs/tags/v2.0.0.zip) 下载并解压到临时目录。也可先从正式 Release 查出该标签的提交号，按提交下载。以同一次发布的完整目录为准。也可用 Git 检出 `v2.0.0`。
 2. 把源码 `.agents/skills/` 下的 `humanoid-one-click`、`ai-director-workflow`、`gpt-image25-asset-workflow` 三个目录原样装到目标项目的 `.agents/skills/`。含各自的脚本、参考、测试和隐藏子目录。安装前确认三套齐全。重复安装同版时核对后复用。已有不同版本时先备份已存在的同名原目录，再同批替换。失败时恢复原目录。已有本机参考图按本文的参考图路径保留。
-3. 核对一键工作流的 `metadata.version` 为 `1.3.0`，导演和生图的 `metadata.humanoid_release` 均为 `1.3.0`。读取三个本地入口和下面的首次开工说明。使用本机可用的 Python（通常为 `python` 或 `python3`）实际运行更新检查，记录返回的 `status`、`version` 和 `skills_root`。网络不可用或 GitHub 限流时，`fallback` 回执中可用的本地版本照常启用。
+3. 核对一键工作流的 `metadata.version` 为 `2.0.0`，导演和生图的 `metadata.humanoid_release` 均为 `2.0.0`。导演组件版本为 2.33.0，生图为 2.7.0。读取三个本地入口和下面的首次开工说明。使用本机可用的 Python（通常为 `python` 或 `python3`）实际运行更新检查，记录返回的 `status`、`version` 和 `skills_root`。网络不可用或 GitHub 限流时，`fallback` 回执中可用的本地版本照常启用。
 
 ```powershell
 python -X utf8 ".agents/skills/humanoid-one-click/scripts/update_from_github.py"
 ```
 
 4. 汇报三个已安装的 `SKILL.md` 绝对路径、基座版本和当前可用版本。安装验收到这里结束。收到剧本和生产口令后再进入制作。
+
+本版已在 Python 3.12 验证。使用现有项目 Python 或 Codex 提供的运行时。实图复核和审图拼页使用 Pillow；在首次安装时按需补到同一项目环境。Windows 可在该进程设置 `PYTHONUTF8=1`，让子脚本也按 UTF-8 传递中文输出。
 
 ## 第一次开工
 
@@ -27,6 +29,7 @@ python -X utf8 ".agents/skills/humanoid-one-click/scripts/update_from_github.py"
 | 开工核对 | 需覆盖的内容 |
 | --- | --- |
 | 剧本与范围 | 正本、集数、项目名和交付路径。遇正本冲突才请用户裁决。 |
+| 交付方式 | 全流程、仅导演文字、从文字包接续制图。仅文字可把出图路线留到接续时确定。 |
 | 媒介与成片画幅 | 仿真人 9:16 竖屏、3D 漫剧 16:9 横屏或用户单独指定的媒介与画幅。 |
 | 审美与参考用途 | 用剧本和参考说明本剧推荐，可沿用已确认风格或选新方向。分清身份、服装、审美、场景等参考用途。需要选择审美时，按本剧实际情况给三套文字方案。 |
 | 成片模型与上限 | Seedance 2.0 每片 4–15 秒或 Seedance 2.5 每片 4–30 秒，包含 4 秒，可锁更低上限。 |
@@ -34,14 +37,24 @@ python -X utf8 ".agents/skills/humanoid-one-click/scripts/update_from_github.py"
 | 出图路线 | A 用原生 ImageGen。B 用即梦 CLI Seedream 5.5 出场景和道具并随交付汇报积分。人物用原生 ImageGen。优先复用合格图，参考图为 16:9，原生目标约 2K，即梦默认 1920×1080。 |
 | 采用权限 | 有会改变制作的资产冲突、参考疑问或用户指定亲自决定的资产时，也在这次确认中解决。 |
 
-4. 选项锁定后，从同一导演项目继续 03，按一键流程完成三库、基础图、分镜、审改和交付。普通返修和实图采用按已锁规则处理，继续执行到交付。生产时按本轮采用版本的阶段索引加载规则，开工表用来核对选项覆盖。
+4. 选项锁定后，从同一导演项目继续 03，在任何新图提交前完成全范围的分镜、三库生图提示词、资产集数索引、文字独审和可携带交接包。完整模式随后自动接制图。普通返修和实图采用按已锁规则处理，继续执行到交付。生产时按本轮采用版本的阶段索引加载规则，开工表用来核对选项覆盖。
 
 ## 统一质量验收
 
-- 同一部剧在不同电脑续做时，使用同一份正本、集数范围、已确认的审美与参考、正式资产清单和采用图。先用一个素材齐备的代表场次跑过正式编译、时序门禁、接戏和导出，再扩批。
+- 同一部剧在不同电脑续做时，使用同一份正本、集数范围、已确认的审美与参考、正式资产清单和采用图。先完成全部文字审核。制图阶段用代表场次的实图核对身份、时辰、手中物和固定空间，再扩到全剧。
 - 逐集核对完整台词和动作、同场首尾接戏以及逐镜资产绑定。合并可连续承载的碎片。检查每段实际秒数、片内镜头是否有叙事作用，以及每片提示词首句「全程无BGM，无字幕。」。
 - 执行导演正式门禁和一键导出复核。MD 的资产引用使用一个 `@` 和 `[完整状态名加类型码]`，例如 `@[办事员默认状态CH]`。引用图片以 `角色-`、`场景-` 或 `道具-` 命名，尾部去除类型码。核对每条引用都有对应、已实审的 PNG。画面排除项在生图和实图审核执行。
 - 正式交付采用同一版通过复核的分镜 MD 和 `引用图片/`。即梦积分按实际回执汇报。细则读本轮所选版本的 [图片规范](.agents/skills/humanoid-one-click/references/image-rules.md)、[节奏与分段](.agents/skills/ai-director-workflow/references/pacing_v21.md) 和 [最终交付规则](.agents/skills/humanoid-one-click/references/final-delivery.md)。
+
+## 三种调用
+
+| 给 Codex 的话 | 本次交付 |
+| --- | --- |
+| 调用一键工作流，做这部剧。 | 导演先读稿分析，一次确认。全剧文字冻结后接着制图，最后给出分镜 MD 和引用图片。 |
+| 调用导演，只做文字，给另一台电脑接着制图。 | 给出包含分镜、三库生图提示词、资产集数索引的文字包，同时携带项目选项、准确文件名、依赖、集数、批次和检查回执。复制整个文字包到新机器。 |
+| 调用剧本生图，接这个文字包。 | 从包清单校验开始，优先复用合格图，缺项按依赖补制。用实际图片复核分镜并发布。已冻结的剧情与开工选择可在新机续用。 |
+
+包格式、复核与移机命令见[文字交接](.agents/skills/humanoid-one-click/references/text-handoff.md)。实图联调查当前路径和哈希；正式发布只写变化的文件。可指定输出位置的工具优先落到项目盘。C、D 或其他盘上已登记的本项目副本，经采用 SHA 和读者依赖核准后才回收并保留快照指针。共享宿主日志、仍在执行的任务按宿主依赖保留。见[增量发布](.agents/skills/humanoid-one-click/references/final-delivery.md)和[跨盘存储](.agents/skills/humanoid-one-click/references/cache-storage.md)。
 
 ## 本机参考图与版本
 

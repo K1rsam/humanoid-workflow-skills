@@ -2,7 +2,7 @@
 
 Plan JSON (paths are relative to the plan file unless absolute):
 {
-  "version": "2.27.0", "dialogue_cps": 5.5,
+  "version": "2.27.0", "dialogue_cps": 6.0,
   "source_md_sha256": "<exact source file sha256>",
   "segments": [{"segment_id": "stable-id", "episode": 1, "scene": "1-1",
     "fragment": 1, "need": "REQUIRED|OPTIONAL|NONE", "layout_id": "L1|null",
@@ -149,8 +149,9 @@ def render(source: bytes, plan: dict, base: Path, mode: str) -> tuple[str, dict]
     require(plan.get('version') in {'2.26.0', '2.26.1', '2.26.2', '2.26.3', '2.26.4', '2.26.5', '2.27.0'}, 'PLAN_VERSION_MISMATCH')
     if plan['version'] == '2.27.0':
         cps = plan.get('dialogue_cps')
+        # V2.31.0: planned Chinese dialogue rate centres on 6.0 cps (per-turn 5.2-6.4).
         require(not isinstance(cps, bool) and isinstance(cps, (int, float))
-                and 5.2 <= cps <= 5.8, 'DIALOGUE_CPS_OUTSIDE_5_2_TO_5_8')
+                and 5.2 <= cps <= 6.4, 'DIALOGUE_CPS_OUTSIDE_5_2_TO_6_4')
     else:
         # Preserve the frozen contract of historical layout plans.
         require(plan.get('dialogue_cps') == 6, 'DIALOGUE_CPS_MUST_BE_6')
