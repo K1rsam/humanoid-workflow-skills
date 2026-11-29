@@ -231,6 +231,8 @@ def read_without_writers(path):
 
 def replace_open_output(stage, source):
     """Rename the file symlink itself while retaining the deny-write reader on the old file."""
+    link_before = stage.lstat()
+    expected_target = stage.readlink()
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     create = kernel.CreateFileW
     create.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
@@ -245,16 +247,22 @@ def replace_open_output(stage, source):
         name_bytes = name.encode("utf-16-le")
         class RenameInfo(ctypes.Structure):
             _fields_ = [("Flags", wintypes.DWORD), ("RootDirectory", wintypes.HANDLE),
-                        ("FileNameLength", wintypes.DWORD), ("FileName", ctypes.c_byte * len(name_bytes))]
+                        ("FileNameLength", wintypes.DWORD), ("FileName", ctypes.c_byte * (len(name_bytes) + 2))]
         # FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS.
         # On filesystems without this primitive retain the ordinary source.
         info = RenameInfo(3, None, len(name_bytes))
-        ctypes.memmove(ctypes.addressof(info) + RenameInfo.FileName.offset, name_bytes, len(name_bytes))
+        # Win32 can scan the absolute DOS path for a wide NUL even with FileNameLength set.
+        # Reserve and write it inside dwBufferSize. FileNameLength excludes these two bytes.
+        terminated = name_bytes + b"\x00\x00"
+        ctypes.memmove(ctypes.addressof(info) + RenameInfo.FileName.offset, terminated, len(terminated))
         rename = kernel.SetFileInformationByHandle
         rename.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD]
         rename.restype = wintypes.BOOL
         if not rename(h, 22, ctypes.byref(info), ctypes.sizeof(info)):
             raise ctypes.WinError(ctypes.get_last_error())
+        if (os.path.lexists(stage) or not source.is_symlink() or source.readlink() != expected_target
+                or not os.path.samestat(link_before, source.lstat())):
+            raise LocalFallback("Windows 返回重命名成功，但原路径与暂存链接身份不一致，请按任务回执核查")
     finally:
         close = kernel.CloseHandle
         close.argtypes = [wintypes.HANDLE]

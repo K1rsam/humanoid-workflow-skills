@@ -2,10 +2,10 @@
 name: humanoid-one-click
 description: 调用一键工作流，导演先读正本与预审，一次确认后完成全剧分镜、三库提示词及集数索引。可仅交文字、接手已审文字包制图，或连跑到最终 MD 和引用图片。支持原生 ImageGen 和按类选用即梦 CLI。
 metadata:
-  version: "2.0.1"
+  version: "2.0.2"
 ---
 
-# 一键短剧工作流 V2.0.1
+# 一键短剧工作流 V2.0.2
 
 三个入口使用同一版套件。接到剧本先走[导演](../ai-director-workflow/SKILL.md)。接到现成文字包并要求制图，直接进入[生图](../gpt-image25-asset-workflow/SKILL.md)的接续入口。
 

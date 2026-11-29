@@ -3,7 +3,7 @@ name: gpt-image25-asset-workflow
 description: 接收本机或外机已锁定的导演文字包，按已确认风格和路线复用、生成、实审与返修引用图片。也响应独立“调用剧本生图”、单资产制作或修图。人物默认 Codex 原生 ImageGen，场景、道具可选即梦，站位图仅在本次启用时制作。
 metadata:
   version: 2.7.1
-  humanoid_release: "2.0.1"
+  humanoid_release: "2.0.2"
 ---
 
 # GPT_IMAGE25_ASSET_WORKFLOW V2.7.1

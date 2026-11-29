@@ -240,5 +240,70 @@ class HostImageRouteTests(unittest.TestCase):
         self.assertEqual(self.file.resolve(),unique)
 
 
+    def test_rename_all_utf16_alignments_with_poison_after_declared_buffer(self):
+        import ctypes
+        from ctypes import wintypes as w
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        real = kernel.SetFileInformationByHandle
+        real.argtypes = [w.HANDLE, w.DWORD, w.LPVOID, w.DWORD]
+        real.restype = w.BOOL
+        class Header(ctypes.Structure):
+            _fields_ = [("Flags", w.DWORD), ("RootDirectory", w.HANDLE),
+                        ("FileNameLength", w.DWORD), ("FileName", ctypes.c_ushort * 1)]
+        holder = self.project / "中文迁移：原位兼容🌲"
+        holder.mkdir()
+        expected = holder / "内容正本.png"
+        expected.write_bytes(b"verified")
+        for residue in range(4):
+            with self.subTest(utf16_units_mod4=residue):
+                leaf = "执行件🌲样例"
+                n = len(str(holder / (leaf + ".png")).encode("utf-16-le")) // 2
+                old = holder / (leaf + "甲" * ((residue - n) % 4) + ".png")
+                old.write_bytes(b"original")
+                tmp = holder / "准备重命名.tmp"
+                tmp.symlink_to(expected)
+                encoded = str(old).encode("utf-16-le")
+                def guarded(handle, kind, info, size):
+                    after = "?invalid".encode("utf-16-le")
+                    arena = ctypes.create_string_buffer(size + len(after) + 2)
+                    ctypes.memmove(arena, info, size)
+                    ctypes.memmove(ctypes.addressof(arena) + size, after, len(after))
+                    h = Header.from_buffer(arena)
+                    offset = Header.FileName.offset
+                    self.assertEqual(h.FileNameLength, len(encoded))
+                    self.assertEqual(h.RootDirectory, None)
+                    self.assertGreaterEqual(size, offset + len(encoded) + 2)
+                    self.assertEqual(arena.raw[offset:offset + len(encoded) + 2], encoded + b"\0\0")
+                    return real(handle, kind, ctypes.byref(arena), size)
+                fake = SimpleNamespace(CreateFileW=kernel.CreateFileW,CloseHandle=kernel.CloseHandle,
+                                       SetFileInformationByHandle=guarded)
+                with route.read_without_writers(old) as old_handle:
+                    with patch.object(ctypes, "WinDLL", return_value=fake):
+                        route.replace_open_output(tmp, old)
+                    self.assertEqual(old_handle.read(), b"original")
+                self.assertEqual(old.resolve(), expected)
+                self.assertFalse(os.path.lexists(tmp))
+                self.assertEqual(set(holder.iterdir()), {old, expected})
+                old.unlink()
+
+    def test_rename_rejects_false_win32_success(self):
+        import ctypes
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        old = self.project / "原图.png"
+        old.write_bytes(b"original")
+        target=self.project / "正本.png"
+        target.write_bytes(b"new")
+        stage=self.project / "暂存.tmp"
+        stage.symlink_to(target)
+        def false_success(handle,kind,info,size):
+            return 1
+        fake=SimpleNamespace(CreateFileW=kernel.CreateFileW,CloseHandle=kernel.CloseHandle,
+                             SetFileInformationByHandle=false_success)
+        with patch.object(ctypes,"WinDLL",return_value=fake), self.assertRaises(route.LocalFallback):
+            route.replace_open_output(stage, old)
+        self.assertEqual(old.read_bytes(),b"original")
+        self.assertEqual(stage.resolve(),target)
+
+
 if __name__ == "__main__":
     unittest.main()
