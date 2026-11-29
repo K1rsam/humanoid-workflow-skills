@@ -2,10 +2,10 @@
 name: humanoid-one-click
 description: 调用一键工作流，导演先读正本与预审，一次确认后完成全剧分镜、三库提示词及集数索引。可仅交文字、接手已审文字包制图，或连跑到最终 MD 和引用图片。支持原生 ImageGen 和按类选用即梦 CLI。
 metadata:
-  version: "2.0.0"
+  version: "2.0.1"
 ---
 
-# 一键短剧工作流 V2.0.0
+# 一键短剧工作流 V2.0.1
 
 三个入口使用同一版套件。接到剧本先走[导演](../ai-director-workflow/SKILL.md)。接到现成文字包并要求制图，直接进入[生图](../gpt-image25-asset-workflow/SKILL.md)的接续入口。
 
@@ -44,7 +44,7 @@ GitHub 不通、没有本机可用 Python 或更新未完成时，沿用回执�
 - 导演在原工作区（默认 `.work/<剧名>/`）锁定参数，使用同一个正本路径与导演项目名调用 `scripts/init_project.py`。传 `--model`、`--aspect-ratio` 与已选的 `--requested-container-seconds`、`--container-source`。按模型默认取上限时用 `MODEL_DEFAULT`，用户指定上限写 `USER_EXPLICIT`。切换模型且继承旧容器时传 `--previous-model`，按原解析器区分旧默认与显式上限。当前接收端有明确且更低的限制时，记录原请求与限制来源，按当前限制传上限和 `PROJECT_DEFAULT`，使用当前模型与上限。明确启用站位图时加 `--layout-images`。
 - 参数沿用 [导演平台调用合同](../ai-director-workflow/references/platform_invocation_contract.md)，正式配置用于编译与导出。把工作流版本、正本路径及哈希、集数、成品标题和路径、媒介 `asset_medium`（`live_action`、`3d` 或 `2d`）、审美与参考用途、`video_aspect_ratio`、`asset_aspect_ratio`、导演项目及已完成阶段、已解析模型及有效片长范围、出图路线、复用范围与授权写入工作区 `state/workflow_status.json`。站位记 `TEXT_ANCHOR` 或 `MD_FIRST_DEMAND_BASED`。导出标题或路径可按确认值选择，后续仍沿用本次导演目录。
 
-在项目工作区用 [cache_inventory.py](scripts/cache_inventory.py) 的 prepare 建本项目账本。生产工具接受输出目录时直接指定项目盘。确需跨盘临时目录时，由 prepare 分配该工具可用的运行目录。
+把用户选的项目盘及工作区写进本次任务状态，首次写入前按[跨盘缓存与快照](references/cache-storage.md)建账并选定实际输出路径。导演稿、采用图和交付均使用该项目盘。生产工具支持单任务输出目录时直接传项目路径，并用真实输出核实。Windows 工具若固定从独享生成目录出图，先证明该目录归属、无活动写入并验证目录联接，才将新增任务落在项目盘。共享、混合和归属不明的目录按已识别单图处理。
 
 同时写入此次交付方式、审美配置 `image_aesthetic_profile`（精致年代偶像风用 `period_idol`，其他已选审美用 `project`）、参考用途及图像授权。已有已审文字包的接手方只需补当时留空、此刻确实需要的制图授权。
 
@@ -85,6 +85,6 @@ GitHub 不通、没有本机可用 Python 或更新未完成时，沿用回执�
 
 确认后独立完成选定模式，按证据自动返修。外部任务超时用已有任务 ID 恢复，避免重复提交。处理客观阻塞时先完成无依赖部分，记录未完成项与续做点。生图权限以这次路线和用途为准；仅文字不发生制图消费。
 
-正式发布通过后用 cache_inventory.py reconcile 核对本次采用清单，解除读者依赖的同字节副本才执行 --apply，并用 resolve 抽核旧位置指向的正本。每个项目只有一套当前工作状态。临时目录、采用正本、跨盘下载和宿主缓存按[跨盘缓存与快照](references/cache-storage.md)登记。在查验或每次改 MD 时，传现有图片路径、哈希和小预览。正式发布、验收、更新指针后再按清单回收已经解除依赖的副本。仅文字的素材库、原剧本及有效父图是续做依据。共享会话、用户原图与其他项目按各自归属管理。
+每次任务返回前执行[存储收尾](references/cache-storage.md)，覆盖仅文字、正常交付、接续返修和中断。记录本次读写盘、仍在途的任务与检查点、各盘实际回收量和仍须保留的文件；仅文字按实际写入登记，图片为零。按需保留旧引用的原路径和原字节，核对 PNG 真解码、SHA-256 与后续补图路径。采用图和交付图各自可独立改写，冻结旧版本与两者隔离。只回收有归属、已验读、解除相应依赖的副本。跨盘交接用路径、哈希和小预览；只改 MD 时图片复制数应为零。
 
 版本说明见[版本记录](references/versions.md)。
