@@ -177,7 +177,7 @@ def main():
         "layout_image_required_per_segment":False,
         "layout_change_forces_segment":False,
         "project_title":title,
-        "source_file":str(src),
+        "source_file":str(src.resolve()),
         "model":model,
         "requested_container_seconds":clean_number(requested),
         "container_source":resolved['container_source'],

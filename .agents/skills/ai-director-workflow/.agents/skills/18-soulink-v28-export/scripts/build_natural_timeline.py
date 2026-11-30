@@ -17,6 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "scripts"))
 from apply_layout_bindings_v2_26 import render_catalog
+from cast_coverage import validate_cast_coverage
 from humanoid_prompt_quality import (
     CATEGORY_PREFIX, STATION_FRAMING, VISUAL_TEXT_TOKEN, audit_position_lock,
     audit_shot, rewrite_visual_text, with_opening, without_literal_text,
@@ -1517,12 +1518,21 @@ def main() -> int:
         project_display_title(args.project, project_config),
         humanoid=bool(project_config.get("humanoid_shot_binding_required")),
     )
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(output_text, encoding="utf-8", newline="\n")
-
     asset_generation_prompts = build_asset_generation_prompts(
         compiled_scenes, atoms_by_uid, visual_bible, project_config
     )
+    if project_config.get("humanoid_shot_binding_required"):
+        ledger_path = state / "cast_coverage.json"
+        if not ledger_path.is_file():
+            raise ValueError("缺少 state/cast_coverage.json。回到 01/03/11 按原稿与选镜计划登记人物，再输出三份文字。")
+        ledger = json.loads(ledger_path.read_text(encoding="utf-8-sig"))
+        source = Path(project_config["source_file"])
+        projected = [{"reference": name.removeprefix("角色-") + "CH"}
+                     for name in asset_generation_prompts["人物"]]
+        validate_cast_coverage(ledger, output_text, projected, ledger.get("source_sha256"), source_path=source)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(output_text, encoding="utf-8", newline="\n")
+
     asset_prompt_text = render_asset_prompt_document(asset_generation_prompts)
     asset_prompts_path.parent.mkdir(parents=True, exist_ok=True)
     asset_prompts_path.write_text(asset_prompt_text, encoding="utf-8", newline="\n")

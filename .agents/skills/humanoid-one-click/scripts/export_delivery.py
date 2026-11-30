@@ -37,6 +37,16 @@ class ApprovedImage:
     digest: str
 
 
+@dataclass(frozen=True)
+class CastInputs:
+    ledger: dict
+    queue: list
+    source_sha256: str
+    original: Path | None
+    ledger_sha256: str
+    queue_sha256: str
+
+
 def load_skill_module(relative_path: str):
     path = SKILLS / relative_path
     spec = importlib.util.spec_from_file_location(path.stem, path)
@@ -133,8 +143,8 @@ def project_markdown(lines: list[str], fragments: list[dict], cap: int, quality,
             if tod_issues := quality.audit_time_of_day_mismatch(tod_match[1], frag_body_text):
                 raise ValueError(f"{fragment['key']} 场次时辰与场景图状态冲突 " + json.dumps(tod_issues, ensure_ascii=False))
         fragment_texts.append(frag_body_text)
-        if video_aspect_ratio is not None and not prefix_found:
-            raise ValueError(f"{fragment['key']} 缺少注明成片画幅的前缀")
+        if not prefix_found:
+            raise ValueError(f"{fragment['key']} 缺少前缀，请补全本片段声画要求与成片画幅")
     # A text-stage deferral cannot approve an image or suppress a final delivery error.
     if doc_issues := quality.audit_document_quality(shot_bodies, fragment_texts):
         raise ValueError("整本分镜文字质量门禁未通过 " + json.dumps(doc_issues, ensure_ascii=False))
@@ -145,12 +155,11 @@ def project_markdown(lines: list[str], fragments: list[dict], cap: int, quality,
     return "".join(lines), list(references)
 
 
-def index_approved_images(manifest_path: Path, layout_report: dict | None, records) -> dict[str, ApprovedImage]:
-    manifest = records.load(manifest_path)
+def index_approved_images(manifest: dict, base: Path, layout_report: dict | None, records) -> dict[str, ApprovedImage]:
     for asset in manifest["assets"]:
         if CATEGORY_PREFIX.match(asset["canonical_name"]):
             raise ValueError(f"清单 canonical_name 须使用无类别前缀的逻辑名 {asset['canonical_name']}")
-    records.validate_manifest(manifest, manifest_path.parent)
+    records.validate_manifest(manifest, base)
     images: dict[str, ApprovedImage] = {}
 
     def register(reference: str, path: Path, digest: str) -> None:
@@ -162,7 +171,7 @@ def index_approved_images(manifest_path: Path, layout_report: dict | None, recor
         if asset["status"] in records.FINAL:
             final_image = asset["final_image"]
             reference = asset["canonical_name"] + IMAGE_TYPES[asset["asset_kind"]]
-            path = records.resolved(final_image["path"], manifest_path.parent)
+            path = records.resolved(final_image["path"], base)
             register(reference, path, final_image["sha256"])
 
     if layout_report is not None:
@@ -175,6 +184,55 @@ def index_approved_images(manifest_path: Path, layout_report: dict | None, recor
                 raise ValueError(f"站位图正式文件名不合规 {path.name}")
             register(reference, path, row["sha256"])
     return images
+
+
+def read_cast_inputs(args, config, records) -> CastInputs:
+    """Load the director's independent cast decisions and the matching image queue."""
+    state = args.project_config.parent if args.project_config else args.source.parent / "state"
+    ledger_path = args.cast_coverage or state / "cast_coverage.json"
+    queue_path = args.batch or ledger_path.parent / "base_image_prompt_batch.json"
+    for path in (ledger_path, queue_path):
+        if not path.is_file():
+            raise ValueError(f"人物覆盖待补：缺少 {path}，从原剧本补审出镜人物并重建文字包")
+
+    if not args.project_config and (ledger_path.parent / "project_config.json").is_file():
+        config = records.load(ledger_path.parent / "project_config.json")
+    if not isinstance(config, dict):
+        raise ValueError("人物覆盖核验需要导演项目配置对象")
+    source_sha = config.get("source_sha256")
+    original = args.original
+    frozen = args.source.name == "分镜.md" and (args.source.parent / "handoff.json").is_file()
+    if original is None and not frozen and isinstance(config.get("source_file"), str):
+        original = Path(config["source_file"])
+    if original is None and not frozen:
+        raise ValueError("人物覆盖待补：独立导出须用 --original 或导演配置 source_file 核对原剧本；跨机可直接使用已冻结完整文字包")
+    if original is not None:
+        actual_sha = records.file_digest(original)
+        if source_sha is not None and source_sha != actual_sha:
+            raise ValueError("人物覆盖待补：原剧本与导演配置的 SHA-256 不符")
+        source_sha = actual_sha
+    if not isinstance(source_sha, str) or not re.fullmatch(r"[0-9a-f]{64}", source_sha):
+        raise ValueError("人物覆盖待补：传入冻结包的 --project-config 或用 --original 指定原剧本")
+    ledger_data, queue_data = ledger_path.read_bytes(), queue_path.read_bytes()
+    return CastInputs(json.loads(ledger_data.decode("utf-8-sig")), json.loads(queue_data.decode("utf-8-sig")),
+                      source_sha, original, transaction.digest(ledger_data), transaction.digest(queue_data))
+
+
+def check_frozen_cast_inputs(source_path: Path, source_bytes: bytes, cast: CastInputs) -> str | None:
+    """If exporting a portable package, consume exactly its reviewed inputs."""
+    if source_path.name != "分镜.md" or not (source_path.parent / "handoff.json").is_file():
+        return
+    import text_handoff as handoff
+    folder = source_path.parent
+    raw = (folder / handoff.MANIFEST).read_bytes()
+    info = json.loads(raw.decode("utf-8-sig"))
+    receipt = handoff.check_files(folder, transaction.digest(raw))
+    if (info["files"].get(handoff.MD) != transaction.digest(source_bytes)
+            or info["source"]["sha256"] != cast.source_sha256
+            or info["files"].get(handoff.CAST) != cast.ledger_sha256
+            or info["files"].get(handoff.QUEUE) != cast.queue_sha256):
+        raise ValueError("当前基础分镜、原文指纹、出镜证据或生图队列与已冻结文字包不一致，请复核后重新冻结")
+    return receipt["sha256"]
 
 
 def collect_referenced_images(references: list[str], images: dict[str, ApprovedImage]) -> list[ApprovedImage]:
@@ -214,6 +272,9 @@ def main() -> int:
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--cap", type=int, default=timing_rules.MAXIMUM_SEGMENT_SECONDS)
     parser.add_argument("--project-config", type=Path, help="开工锁定的导演配置，核对站位模式、成片画幅与片长范围")
+    parser.add_argument("--cast-coverage", type=Path, help="逐镜出镜人物证据，默认读取文字包 state/cast_coverage.json")
+    parser.add_argument("--batch", type=Path, help="导演生图队列，默认读取出镜证据同目录的 base_image_prompt_batch.json")
+    parser.add_argument("--original", type=Path, help="旧配置缺少原文指纹时提供实际原剧本")
     parser.add_argument("--gate-waivers", type=Path, help="兼容旧文字阶段待办记录；成品核验须通过全部硬门禁")
     parser.add_argument("--facts", type=Path, help="已审实图外观表 visual_facts.json")
     mode = parser.add_mutually_exclusive_group()
@@ -241,6 +302,7 @@ def main() -> int:
         quality = load_skill_module("ai-director-workflow/scripts/humanoid_prompt_quality.py")
         cap = args.cap
         video_aspect_ratio = None
+        config = {}
         if args.project_config is not None:
             config = records.load(args.project_config)
             if not isinstance(config, dict):
@@ -276,7 +338,14 @@ def main() -> int:
             raise ValueError("实图外观表须为以逻辑引用名为键、含可选 absent 字符串数组的对象")
         markdown, references = project_markdown(lines, fragments, cap, quality, video_aspect_ratio,
                                                 quality.load_waivers(args.gate_waivers), facts)
-        images = index_approved_images(args.manifest, layout_report, records)
+        cast = read_cast_inputs(args, config, records)
+        packet_sha = check_frozen_cast_inputs(args.source, source, cast)
+        sys.path.insert(0, str(SKILLS / "ai-director-workflow" / "scripts"))
+        from cast_coverage import validate_cast_coverage
+        coverage = validate_cast_coverage(cast.ledger, markdown, cast.queue, cast.source_sha256, source_path=cast.original)
+        manifest = records.load(args.manifest)
+        images = index_approved_images(manifest, args.manifest.parent, layout_report, records)
+        cast_images = records.validate_cast_images(manifest, cast.ledger, cast.queue, require_approved=True)
         selected = collect_referenced_images(references, images)
         md_name = f"{title}_全剧提示词_最终版.md"
         md_bytes = markdown.encode("utf-8")
@@ -286,7 +355,13 @@ def main() -> int:
             "unique_references": len(references),
             "images": len(selected),
             "layout_images": len(layout_report["verified_files"]) if layout_report is not None else 0,
+            "cast_coverage": coverage,
+            "cast_images": cast_images,
+            "cast_coverage_sha256": cast.ledger_sha256,
+            "image_queue_sha256": cast.queue_sha256,
         }
+        if packet_sha is not None:
+            summary["text_handoff_sha256"] = packet_sha
         if args.verify_only:
             summary.update(mode="verify-only", source_sha256=transaction.digest(source),
                            snapshot=transaction.snapshot_for(md_name, md_bytes, selected),

@@ -2,6 +2,21 @@
 
 接收端先选本项目盘并读[跨盘缓存与收尾](../../humanoid-one-click/references/cache-storage.md)。登记生产器真正使用的目录、已批准图、仍被读取的历史版本及其回执，复用实际可读且哈希相符的参考。已确认冻结的历史原图作只读输入。新候选、采用与交付分别写入，保证以后补一张图时仍能按旧名读到同一版内容。
 
+### 接图时核对出镜人物
+
+包内 `state/cast_coverage.json` 记录独审后的角色身份、出镜片段和镜号。由同一故事角色 ID 连接生图清单的 `characters[].story_character_id`。从片段、镜号及对应 CH 键找到队列中的 `asset_id` 与图名，再登记或复用这张图的真实采用记录。同一人多个称呼共享身份；按服装、年龄和阶段选择其本人对应母版。独立行动的小配角用单人板；签收为固定组合的合板按实图从左到右排列 `assets[].bindings`，与人物的“左起第几人”逐位核对。只有声音、只被提及和无须辨认的环境人群按导演登记使用。无需为它们推算角色图总数。
+
+建好本机采用清单后，在出图前和交付前分别执行下列检查；最终导出也复用同一身份核验。
+
+```powershell
+python -X utf8 "$skillsRoot/gpt-image25-asset-workflow/scripts/validate_records.py" --manifest "$manifest" --text-package "$package" --before-generation
+python -X utf8 "$skillsRoot/gpt-image25-asset-workflow/scripts/validate_records.py" --manifest "$manifest" --text-package "$package"
+```
+
+第一次可用 queued 角色记录锁定制图范围，第二次要求出镜人物逐一对应 approved/exported 的实图和审图证据。若外机包缺少逐镜身份、旧清单把独立角色塞进群像，或正文实际出镜者在队列中失踪，依[角色漏项补齐规则](../modules/05_asset_inventory.md)定点补正、重签文字包。补图后核对所有使用这一角色的片段，已实审的其他资产沿用。
+
+### 制作与交付
+
 1. 从本次选定的 Skill 根目录执行 `python -X utf8 "$skillsRoot/humanoid-one-click/scripts/text_handoff.py" verify "$package"`。包可在另一台电脑、不同盘符或带中文空格的目录。核验返回成功才按 [文字交接协议](../../humanoid-one-click/references/text-handoff.md) 接收。读取包内 `handoff.json`、三份 MD、`state/project_config.json` 及 `state/base_image_prompt_batch.json`。开工明确只要文字时结束；之后用户明确“接这个包生图”即可从此处开始，同一套已锁风格与参数继续。若选择仅文字时未授权付费路线，本次已有路线指令优先，否则走已允许的原生路线。
 2. 机器队列的 `reference`、`filename`、`asset_id`、`episodes` 和直接 `depends_on` 共同决定接收对象。逐项登记当前项目和采用图。外机的绝对路径仅作线索，新机从实际可访问的文件核对 SHA-256、身份和母版关系。需要依赖的子项等真正的父图验收后才提交；父图若只供派生，在最终引用目录仅放 MD 真正使用的图。若传来旧版三份 MD，先走共享协议的 freeze 补齐事实与映射并 verify；若独立只做单资产则按原有项目接入执行。
 3. 优先复用。保存本轮采用所依据的资产 ID、提示词哈希、实际父图哈希、适用审美、实图路径和审图记录。已有采用图及证据一致、且满足本次镜头可见事实时直接复用。同名图、旧版图或记录不全时先核图，仍相符就补录，无需重画。仅台词或片段时码变动时对照用途，图像条件相同即可沿用。父图替换后查实际依赖它的变体；无关角色、空间和道具继续沿用。重复启动先按原任务 ID 查询已提交项，结果未知保存原回执，独立项继续。

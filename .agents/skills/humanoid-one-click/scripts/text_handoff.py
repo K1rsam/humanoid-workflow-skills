@@ -17,9 +17,12 @@ sys.path.insert(0, str(SKILLS / "gpt-image25-asset-workflow" / "scripts"))
 import apply_layout_bindings_v2_26 as layout
 import check_base_image_prompts as prompts
 import humanoid_prompt_quality as quality
+from cast_coverage import validate_cast_coverage
 from shot_timing import project_segment_cap
 
-SCHEMA = "humanoid-text-handoff/v1"
+LEGACY_SCHEMA = "humanoid-text-handoff/v1"
+SCHEMA = "humanoid-text-handoff/v2"
+CAST = "state/cast_coverage.json"
 MD, PROMPTS, INDEX = "分镜.md", "三库生图提示词.md", "资产集数索引.md"
 QUEUE, CONFIG, PLAN = "state/base_image_prompt_batch.json", "state/project_config.json", "state/layout_plan.json"
 MANIFEST = "handoff.json"
@@ -100,6 +103,21 @@ def scope_hash(parts, scope):
     return digest("".join(parts[n] for n in scope).encode())
 
 
+def cast_scope_hash(cast, scope):
+    """Sign the reviewed shots, identities and their sources for this episode range."""
+    scope = set(scope)
+    cards = [c for c in cast["cards"] if int(c["scene"].split("-")[0]) in scope]
+    used = {(r["id"], n) for c in cards for r in c["cast"] for n in r["lines"]}
+    ids = {r["id"] for c in cards for r in [*c["cast"], *c.get("nonvisual", [])]}
+    # Some source-only exemptions never appear in any shot. Keep them reviewable,
+    # including in ledgers that carry only a source line and no episode locator.
+    sources = [r for r in cast["sources"] if (r["id"], r["line"]) in used or r["kind"] != "visible"]
+    ids.update(r["id"] for r in sources)
+    people = [r for r in cast["identities"] if r["id"] in ids]
+    common = {key: value for key, value in cast.items() if key not in ("identities", "sources", "cards")}
+    return digest(packed({**common, "identities": people, "sources": sources, "cards": cards}))
+
+
 def check_external_refs(config, queue):
     allowed={}
     refs=config.get("reference_assets",[])
@@ -116,7 +134,7 @@ def check_external_refs(config, queue):
                 f"{row['reference']} 的指定实图依赖缺少来源哈希")
 
 
-def checked_reviews(records, parts, md_hash, src_hash):
+def checked_reviews(records, parts, md_hash, src_hash, cast=None):
     require(isinstance(records, list) and records, "缺少实际的导演独审结果")
     covered = set()
     clean = []
@@ -129,7 +147,12 @@ def checked_reviews(records, parts, md_hash, src_hash):
             accepted.add(md_hash)
         require(row["source_sha256"] == src_hash and row["storyboard_sha256"] in accepted, "独审对应的剧本或分镜已变化")
         covered.update(scope)
-        clean.append({k: row[k] for k in ("status", "findings", "episodes", "storyboard_sha256", "source_sha256")})
+        signed = {k: row[k] for k in ("status", "findings", "episodes", "storyboard_sha256", "source_sha256")}
+        if cast is not None:
+            require(row.get("cast_sha256") == cast_scope_hash(cast, scope),
+                    f"人物出镜记录缺少同版独审或已变动，请复审第 {scope[0]} 至 {scope[-1]} 集并签 cast_sha256")
+            signed["cast_sha256"] = row["cast_sha256"]
+        clean.append(signed)
     require(covered == parts.keys(), f"缺少独审集数 {sorted(parts.keys()-covered)}")
     return clean
 
@@ -275,7 +298,7 @@ def describe(queue):
     return assets, "\n".join(prompts_md).encode(), "\n".join(index).encode()
 
 
-def check_files(folder, expected_hash=None):
+def check_files(folder, expected_hash=None, *, allow_legacy=False):
     # Only follow the fixed package layout. The receiving computer never opens paths from project metadata.
     manifest = folder / MANIFEST
     require(folder.resolve()==folder.absolute() and not manifest.is_symlink(), "交接包根目录或清单不能重定向")
@@ -283,9 +306,13 @@ def check_files(folder, expected_hash=None):
     if expected_hash:
         require(digest(raw)==expected_hash.lower(), "文字包与交接回执的 SHA-256 不符")
     info=load(manifest)
-    require(info["schema"]==SCHEMA and info["state"]=="TEXT_READY" and info["image_status"]=="PENDING",
+    legacy = info["schema"] == LEGACY_SCHEMA
+    require(not legacy or allow_legacy, "旧文字包缺少原剧本逐镜人物核对。请从原稿补齐 cast_coverage.json，复审后以原包回执重新冻结。")
+    require(info["schema"] in (SCHEMA, LEGACY_SCHEMA) and info["state"]=="TEXT_READY" and info["image_status"]=="PENDING",
             "不是可接续的文字包")
     base={MD,PROMPTS,INDEX,QUEUE,CONFIG}
+    if not legacy:
+        base.add(CAST)
     files=info["files"]
     require(isinstance(files,dict) and set(files) in (base,base|{PLAN}),"包文件清单缺项或包含非合同路径")
     actual=set()
@@ -304,11 +331,15 @@ def check_files(folder, expected_hash=None):
     src=info["source"]
     require(isinstance(src["name"], str) and PureWindowsPath(src["name"]).name==src["name"] and
             SHA.fullmatch(src["sha256"]) and config["source_sha256"]==src["sha256"], "剧本指纹不符")
-    parts=episode_parts((folder/MD).read_text(encoding="utf-8-sig"))
+    storyboard=(folder/MD).read_text(encoding="utf-8-sig")
+    parts=episode_parts(storyboard)
     require(episodes(config["episodes"])==sorted(parts), "包内范围不符")
     require(lock_config(config, {}, src["sha256"], parts)==config, "包内开工配置缺失或冲突")
     portable(config)
     checked_queue=queue_rows(queue,None,collect_usage(parts))
+    cast = None if legacy else load(folder/CAST)
+    if not legacy:
+        validate_cast_coverage(cast, storyboard, checked_queue, src["sha256"])
     check_external_refs(config, queue)
     require({r["reference"]:r for r in checked_queue} == {r["reference"]:r for r in queue},
             "依赖、集数或队列图名与分镜不符")
@@ -316,13 +347,16 @@ def check_files(folder, expected_hash=None):
     if PLAN in files:
         plan=load(folder/PLAN)
         check_plan(plan,(folder/MD).read_bytes(),folder,collect_usage(parts))
-    checked_reviews(info["reviews"], parts, files[MD], src["sha256"])
+    checked_reviews(info["reviews"], parts, files[MD], src["sha256"], cast)
     assets, pm, ix = describe(queue)
     require(info["assets"]==assets and pm==(folder/PROMPTS).read_bytes() and ix==(folder/INDEX).read_bytes(),
             "队列、三库提示词、索引或清单不一致")
-    require(info["checks"] == {"director":"PASS","prompts":"PASS","independent_review":"PASS"},
+    checks = {"director":"PASS","prompts":"PASS","independent_review":"PASS"}
+    if not legacy:
+        checks["cast_coverage"] = "PASS"
+    require(info["checks"] == checks,
             "文字验收未完成")
-    return {"schema":SCHEMA,"state":"TEXT_READY","image_status":"PENDING","sha256":digest(raw),
+    return {"schema":info["schema"],"state":"LEGACY_CAST_UNVERIFIED" if legacy else "TEXT_READY","image_status":"PENDING","sha256":digest(raw),
             "episodes":len(parts),"base_assets":len(queue),"batch":QUEUE,"config":CONFIG}
 
 
@@ -345,7 +379,10 @@ def build(args, folder):
     source_hash=digest(args.source.read_bytes())
     text=body.decode("utf-8-sig")
     parts=episode_parts(text)
-    reviews=checked_reviews([load(p) for p in args.review],parts,digest(body),source_hash)
+    cast_path = getattr(args, "cast_coverage", None) or args.config.with_name("cast_coverage.json")
+    require(cast_path.is_file(), "缺少导演按原稿登记的 state/cast_coverage.json；先补查出镜人物，再冻结文字包。")
+    cast = load(cast_path)
+    reviews=checked_reviews([load(p) for p in args.review],parts,digest(body),source_hash,cast)
     config=lock_config(load(args.config),load(args.choices) if args.choices else {},source_hash,parts)
     layout.validate_source(text)
     lines,fragments=layout.source_fragments(text)
@@ -366,6 +403,8 @@ def build(args, folder):
     else:
         require(config["layout_workflow"]=="TEXT_ANCHOR", "已启用站位图，须提供导演完成的按需计划（可为零张）")
     queue=queue_rows(load(args.batch), load(args.registry) if args.registry else None,uses)
+    validate_cast_coverage(cast, text, queue, source_hash, source_path=args.source)
+    payload[CAST] = packed(cast)
     check_external_refs(config, queue)
     portable(config)
     folder.mkdir()
@@ -382,7 +421,7 @@ def build(args, folder):
         (folder/name).parent.mkdir(exist_ok=True)
         (folder/name).write_bytes(data)
     info={"schema":SCHEMA,"state":"TEXT_READY","image_status":"PENDING","source":{"name":args.source.name,"sha256":source_hash},
-          "checks":{"director":"PASS","prompts":"PASS","independent_review":"PASS"},"reviews":reviews,
+          "checks":{"director":"PASS","prompts":"PASS","independent_review":"PASS","cast_coverage":"PASS"},"reviews":reviews,
           "assets":assets, "files":{name:digest(data) for name,data in payload.items()}}
     (folder/MANIFEST).write_bytes(packed(info))
     return check_files(folder)
@@ -393,7 +432,7 @@ def remove_private_packet(folder, hashes=None):
     plain(folder)
     if not folder.exists():
         return
-    allowed={MD, PROMPTS, INDEX, QUEUE, CONFIG, PLAN, MANIFEST}
+    allowed={MD, PROMPTS, INDEX, QUEUE, CONFIG, PLAN, CAST, MANIFEST}
     paths=list(folder.rglob("*"))
     for path in paths:
         plain(path)
@@ -422,11 +461,11 @@ def recover(output, state):
     plain(previous)
     plain(stage)
     if saved["phase"]=="ready":
-        current=check_files(output)["sha256"] if output.exists() else None
+        current=check_files(output,allow_legacy=True)["sha256"] if output.exists() else None
         if current==saved["new"]:
             remove_private_packet(previous,saved["old_files"])
         elif current is None and saved["old"] is not None:
-            check_files(previous,saved["old"])
+            check_files(previous,saved["old"],allow_legacy=True)
             previous.rename(output)
         else:
             require(current==saved["old"] and not previous.exists(), "文字发布检测到外部改动，保留现场")
@@ -448,7 +487,7 @@ def freeze(args):
         write_json(marker, {"phase":"building"})
         try:
             result=build(args,stage)
-            old=check_files(output)["sha256"] if output.exists() else None
+            old=check_files(output,allow_legacy=True)["sha256"] if output.exists() else None
             if old!=result["sha256"]:
                 if old is not None:
                     require(old==getattr(args,"replace_sha256",None), "修订已冻结文字包须提供上版的 --replace-sha256")
@@ -470,7 +509,7 @@ def main(argv=None):
     make=modes.add_parser("freeze")
     for key in ("storyboard","batch","config","source","output"):
         make.add_argument("--"+key,required=True,type=Path)
-    for key in ("choices","registry","layout-plan"):
+    for key in ("choices","registry","layout-plan","cast-coverage"):
         make.add_argument("--"+key,type=Path)
     make.add_argument("--review",required=True,type=Path,action="append")
     make.add_argument("--replace-sha256",help="局部返修时精确标识可替换的上一版文字包")
@@ -480,11 +519,14 @@ def main(argv=None):
     scope=modes.add_parser("scope-hash",help="计算一批实际独审集数的分镜正文摘要")
     scope.add_argument("storyboard",type=Path)
     scope.add_argument("episodes",help="如 6-10")
+    scope.add_argument("--cast-coverage", type=Path, help="为同一批集数签人物出镜记录摘要")
     args=parser.parse_args(argv)
     try:
         if args.mode=="scope-hash":
             eps=episodes(args.episodes)
             result={"episodes":eps,"storyboard_sha256":scope_hash(episode_parts(args.storyboard.read_text(encoding="utf-8-sig")),eps)}
+            if args.cast_coverage:
+                result["cast_sha256"] = cast_scope_hash(load(args.cast_coverage), eps)
         elif args.mode=="freeze":
             result=freeze(args)
         else:

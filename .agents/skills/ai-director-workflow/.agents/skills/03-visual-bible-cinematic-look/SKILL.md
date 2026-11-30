@@ -8,6 +8,8 @@ metadata:
 
 # Skill 03（V2.28合并：视觉圣经 + 04 场景资产语境）
 
+按[原文人物台账](../../../references/cast-coverage.md)为逐场可辨认的人定身份母版、所需状态及对应 CH。核对独立说话、动作、反应及跨片重现的无名小人物；确定合板时写清每个需要辨认的成员席位。
+
 本阶段由V2.27的Skill03与Skill04合并而成，同一回合产出`visual_bible.json`、`02_全剧视觉圣经.md`、`asset_context.json`、每集`00_本集资产清单.md`。先完整读取`references/lighting_material_v21.md`（本包唯一光影与质感现行规则）。
 
 

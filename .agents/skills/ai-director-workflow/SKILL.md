@@ -2,14 +2,16 @@
 name: ai-director-workflow
 description: 当用户输入“调用导演”时必须使用此整本工作流。按指定阶段处理完整中文或双语短剧剧本，保留逐字真源、Natural Runtime、表演、文字站位锚点、空间道具连续、镜头决策、动作/VFX、跨卡接口和全部QA，以只读SoulInk v28层交付分镜、资产提示词库和集数索引。Humanoid 默认使用文字锚点，站位图按用户当次启用。
 metadata:
-  version: 2.33.0
-  humanoid_release: "2.0.2"
+  version: 2.34.0
+  humanoid_release: "2.1.0"
   status: production
 ---
 
-# AI Director Orchestrator V2.33.0
+# AI Director Orchestrator V2.34.0
 
 ## Humanoid 项目交付
+
+01 从正本逐场建立[原文人物与逐镜绑定](references/cast-coverage.md)；03 为反复出镜的小人物及可辨识配角确定身份、状态和图片需求；11 随选镜记录具体人物，14 将称谓与 CH 写入每个实际镜头。15/17 对照原场读镜，18 实际运行同一角色校验后写出分镜和两份资产文档。独立导演和一键工作流共用这条路径。
 
 独立调用导演时，如同级安装了有更新检查的 [一键工作流](../humanoid-one-click/SKILL.md#开工前检查-github-版本)，在读稿前执行该检查，并按返回的 `skills_root` 读取当次导演入口、参考和脚本。一键流程内沿用其已选版本。
 

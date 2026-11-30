@@ -53,8 +53,15 @@ class TestHandoff(unittest.TestCase):
             dict(asset_id="C1",reference="掌柜母版CH",depends_on=[],prompt="掌柜，银灰短发，面部轮廓方正。"),
         ]
         self.batch=file("rows.json",self.rows)
+        self.coverage=dict(schema="humanoid-cast/v1",source_sha256=handoff.digest(self.source.read_bytes()),
+            identities=[dict(id="keeper",aliases=["掌柜"],refs=["掌柜冬装CH"])],
+            sources=[dict(id="keeper",kind="visible",line=2,quote="掌柜核账")],
+            cards=[dict(scene="1-1",segment=1,shot_count=1,
+                        cast=[dict(id="keeper",ref="掌柜冬装CH",shots=[1],lines=[2])])])
+        self.file("cast_coverage.json",self.coverage)
         self.review_data=dict(status="PASS",findings=[],source_sha256=handoff.digest(self.source.read_bytes()),
-                              episodes=[1],storyboard_sha256=handoff.digest(self.story.read_bytes()))
+                              episodes=[1],storyboard_sha256=handoff.digest(self.story.read_bytes()),
+                              cast_sha256=handoff.cast_scope_hash(self.coverage,[1]))
         self.review=file("review.json",self.review_data)
         self.args=Namespace(storyboard=self.story,config=self.config,choices=None,source=self.source,
                             review=[self.review],batch=self.batch,registry=None,layout_plan=None,output=self.root/"包")
@@ -147,14 +154,59 @@ class TestHandoff(unittest.TestCase):
         story=STORY+STORY.split("第1集")[1].replace("1-1","2-1")
         story=story.replace("2-1\n","第2集\n2-1\n")
         self.file("locked.md",story)
+        self.file("原文.txt",self.source.read_text(encoding="utf8")+"\n第2集\n掌柜再次核账。")
+        source_hash=handoff.digest(self.source.read_bytes())
+        cast=copy.deepcopy(self.coverage)
+        cast["source_sha256"]=source_hash
+        cast["sources"].append(dict(id="keeper",kind="visible",line=4,quote="掌柜再次核账"))
+        cast["cards"].append(dict(scene="2-1",segment=1,shot_count=1,
+                                  cast=[dict(id="keeper",ref="掌柜冬装CH",shots=[1],lines=[4])]))
+        self.file("cast_coverage.json",cast)
         self.file("config.json",{**handoff.load(self.config),"episodes":[1,2]})
         parts=handoff.episode_parts(story)
         self.args.review=[]
         for ep in (1,2):
-            receipt={**self.review_data,"episodes":[ep],"storyboard_sha256":handoff.scope_hash(parts,[ep])}
+            receipt={**self.review_data,"source_sha256":source_hash,"episodes":[ep],
+                     "storyboard_sha256":handoff.scope_hash(parts,[ep]),"cast_sha256":handoff.cast_scope_hash(cast,[ep])}
             self.args.review.append(self.file(f"review{ep}.json",receipt))
         record=handoff.freeze(self.args)
         self.assertEqual(record["episodes"],2)
+
+    def test_missing_coverage_blocks_freeze_and_legacy_can_be_replaced(self):
+        self.file("cast_coverage.json",self.coverage).unlink()
+        with self.assertRaisesRegex(ValueError,"cast_coverage"):
+            handoff.freeze(self.args)
+        self.file("cast_coverage.json",self.coverage)
+        handoff.freeze(self.args)
+        out=self.args.output
+        old=handoff.load(out/handoff.MANIFEST)
+        del old["files"][handoff.CAST],old["checks"]["cast_coverage"]
+        (out/handoff.CAST).unlink()
+        old["schema"]=handoff.LEGACY_SCHEMA
+        (out/handoff.MANIFEST).write_bytes(handoff.packed(old))
+        with self.assertRaisesRegex(ValueError,"旧文字包"):
+            handoff.check_files(out)
+        self.args.replace_sha256=handoff.digest((out/handoff.MANIFEST).read_bytes())
+        self.assertEqual(handoff.freeze(self.args)["state"],"TEXT_READY")
+
+    def test_cast_checked_again_when_received_offline(self):
+        handoff.freeze(self.args)
+        out=self.args.output
+        cast=handoff.load(out/handoff.CAST)
+        cast["cards"]=[]
+        content=handoff.packed(cast)
+        (out/handoff.CAST).write_bytes(content)
+        manifest=handoff.load(out/handoff.MANIFEST)
+        manifest["files"][handoff.CAST]=handoff.digest(content)
+        (out/handoff.MANIFEST).write_bytes(handoff.packed(manifest))
+        with self.assertRaises(ValueError):
+            handoff.check_files(out)
+
+    def test_changed_identity_evidence_requires_reviewer_even_with_identical_md(self):
+        self.coverage["identities"][0]["aliases"].append("老掌柜")
+        self.file("cast_coverage.json",self.coverage)
+        with self.assertRaisesRegex(ValueError, "同版独审"):
+            handoff.freeze(self.args)
 
     def test_replace_resigned_packet_with_verified_recovery(self):
         old=handoff.freeze(self.args)

@@ -18,6 +18,8 @@ V2.31.0（Humanoid V1.7.0）现行口径：分镜组织沿用《五岁兽语奶�
 
 # Skill 14：Seedance Prompt Compiler
 
+从 11 的[逐镜人物分配](../../../references/cast-coverage.md)编入每片段的角色声明，每镜首次出现的人名后紧贴其状态 CH。检查反打、照片和下一片的重入，段首及其他镜头的引用只能证明各自位置。
+
 先完整读取项目根 references/output_format_v2_21_0.md、references/current_rules_v2_21_0.md 与 references/prompt_control_budget_knowledge.md。
 
 ## 光影质感替换与格式不变

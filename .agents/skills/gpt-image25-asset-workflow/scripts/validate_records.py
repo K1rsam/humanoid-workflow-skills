@@ -6,6 +6,7 @@ video continuity. Pending records can be valid without being image-approved.
 Only file/pixel inspection requires Pillow. No API key or network is used.
 """
 from pathlib import Path
+from graphlib import TopologicalSorter
 import argparse
 import hashlib
 import json
@@ -135,6 +136,127 @@ def board_dimensions(layout, size):
                 'Five-view character board must be landscape 16:9')
     else:
         require(width == height, 'Legacy seven_view character board must be square')
+
+
+def member_index(label):
+    # The adopted extras board records its bindings from the viewer's left to right.
+    match = re.fullmatch(r'左起第([1-9]|[一二三四五六七八九])人', label)
+    require(match, '合板席位请写成“左起第1人”并按实图从左到右登记 bindings：' + label)
+    value = match[1]
+    return int(value) - 1 if value.isascii() else '一二三四五六七八九'.index(value)
+
+
+def include_cast_parents(batch, identities, uses):
+    by_id = {r.get('asset_id', ref): ref for ref, r in batch.items()}
+    parents = {}
+    declared = {}
+    for person, identity in identities.items():
+        for ref in identity['refs']:
+            declared.setdefault(ref, set()).add(person)
+    for ref, row in batch.items():
+        deps = set(row.get('depends_on', []))
+        if row.get('parent_asset_id'):
+            aid = row['parent_asset_id']
+            require(aid in by_id, f'父资产 ID 未登记 {ref} / {aid}')
+            deps.add(by_id[aid])
+        require(deps <= batch.keys(), f'父依赖缺少队列项 {ref} / {sorted(deps - batch.keys())}')
+        parents[ref] = deps
+    needed_as_parent = {p for deps in parents.values() for p in deps}
+    inferred = {}
+    for ref in reversed(tuple(TopologicalSorter(parents).static_order())):
+        if not ref.endswith('CH'):
+            continue
+        row = batch[ref]
+        if ref not in uses and ref in needed_as_parent:
+            named = row.get('story_character_id')
+            owners = declared.get(ref, set())
+            if named and not owners:
+                require(named in identities, f'母版的故事身份未登记 {ref} / {named}')
+                owners = {named}
+            if not owners and row.get('asset_kind') not in {'animal', 'layout', 'opening_reference'}:
+                children = inferred.get(ref, set())
+                group_parent = row.get('asset_kind') in {'group', 'extras'}
+                if children and group_parent and all(identities[i].get('group') or identities[i].get('member') for i in children):
+                    owners = children
+                elif len(children) == 1 and not group_parent:
+                    owners = children
+                else:
+                    require(group_parent, f'母版归属不明确；补登记该父图的身份或群体用途 {ref}')
+            if owners or row.get('asset_kind') in {'group', 'extras'}:
+                uses[ref] = owners
+        for parent in parents[ref]:
+            if parent.endswith('CH'):
+                inferred.setdefault(parent, set()).update(uses.get(ref, ()))
+
+
+def validate_cast_images(manifest, cast_coverage, queue, *, require_approved=True):
+    """Join verified shot identities to the V2 manifest (itself checked by validate_manifest)."""
+    identities = unique_rows(cast_coverage['identities'], 'id', '导演故事角色')
+    characters = unique_rows(manifest['characters'], 'character_id', '生图角色')
+    assets = unique_rows(manifest['assets'], 'asset_id', '生图资产')
+    batch = unique_rows(queue, 'reference', '签收队列')
+    uses = {}
+    for card in cast_coverage['cards']:
+        for use in card['cast']:
+            person, ref = use['id'], use['ref']
+            require(person in identities and ref in identities[person]['refs'],
+                    f'出镜身份与状态未登记 {person} / {ref}')
+            uses.setdefault(ref, set()).add(person)
+    include_cast_parents(batch, identities, uses)
+
+    same_age = {}
+    masters = {}
+    for ref, people in uses.items():
+        require(ref in batch, f'出镜人物缺少生图队列项 {ref}')
+        row = batch[ref]
+        aid = row.get('asset_id', ref)
+        asset = assets.get(aid)
+        require(asset is not None, f'未在采用清单登记 {ref} / {aid}，请按文字包的 ID 对应')
+        require(asset['export_name'] == row.get('filename', '角色-' + ref[:-2] + '.png') and
+                ref == asset['canonical_name'] + 'CH', f'正文引用与采用图名不符 {ref}')
+        if require_approved:
+            require(asset['status'] in FINAL, f'出镜角色仍缺通过实审的图片 {ref}')
+        bindings = asset['bindings']
+        members = {i: identities[i].get('member') for i in people}
+        whole_group = any(identities[i].get('group') is True for i in people)
+        if not members or whole_group or any(members.values()):
+            require(asset['asset_kind'] == 'extras' and (not require_approved or asset['stage'] == 'extras'),
+                    f'固定群体或组合需实审的群演板 {ref}')
+            if whole_group:
+                require(len(people) == 1 and not any(members.values()), f'整组与独立人物混用 {ref}')
+                continue
+            for person, seat in members.items():
+                require(text(seat), f'组合内缺固定席位 {person} / {ref}')
+                pos = member_index(seat)
+                require(pos < len(bindings) and
+                        characters[bindings[pos]['character_id']]['story_character_id'] == person,
+                        f'合板实图席位与出镜人物不符 {ref} / {seat} / {person}')
+            continue
+        require(len(people) == 1 and asset['asset_kind'] == 'character' and len(bindings) == 1 and
+                (not require_approved or asset['stage'] in {'five_view', 'seven_view'}),
+                f'独立出镜人物需要自己的单人角色图 {ref}')
+        person = next(iter(people))
+        binding = bindings[0]
+        char = characters[binding['character_id']]
+        require(char['story_character_id'] == person and
+                (not row.get('story_character_id') or row['story_character_id'] == person),
+                f'角色图登记到了其他故事人物 {ref} / {person}')
+        for field in ('identity_id', 'age_stage'):
+            require(not row.get(field) or row[field] == binding[field],
+                    f'采用图与签收的 {field} 不一致 {ref}')
+        key = (person, binding['age_stage'])
+        prior = same_age.setdefault(key, char)
+        if prior['identity_id'] != char['identity_id']:
+            require(text(prior.get('identity_link_reason')) and text(char.get('identity_link_reason')),
+                    f'同一人物同年龄状态换脸且缺少原文依据 {person} / {ref}')
+        master = char.get('identity_master')
+        if master:
+            version = (person, binding['identity_id'], binding['age_stage'],
+                       binding['identity_version'], binding['hair_version'])
+            require(masters.setdefault(version, master['sha256']) == master['sha256'],
+                    f'同一身份与妆发版本关联到两套不同的锁脸母版 {person} / {ref}')
+    return {'character_refs_checked': len(uses),
+            'cast_image_status': 'APPROVED' if require_approved else 'REGISTERED'}
 
 def applicable_checks(record):
     names = {'script_fidelity', 'project_aesthetics', 'asset_layout', 'reference_isolation'}
@@ -379,17 +501,37 @@ def validate_manifest(record, base):
         require({p.name.casefold() for p in entries} == filenames, 'Unregistered or missing files in export directory')
     return {'project_id': record['project_id'], 'record_status': 'RECORD_VALID', 'assets': len(assets), 'released_assets_checked': final_count}
 
+def check_package_cast(manifest, folder, *, require_approved):
+    scripts = Path(__file__).resolve().parents[2] / 'humanoid-one-click' / 'scripts'
+    require((scripts / 'text_handoff.py').is_file(), '文字包验签需要同版一键工作流')
+    sys.path.insert(0, str(scripts))
+    import text_handoff
+    folder = folder.absolute()
+    text_handoff.check_files(folder)
+    coverage = folder / 'state' / 'cast_coverage.json'
+    require(coverage.is_file(), '此文字包缺逐镜出镜身份；先回原剧本补录并重新冻结')
+    return validate_cast_images(manifest, text_handoff.load(coverage),
+                                text_handoff.load(folder / text_handoff.QUEUE),
+                                require_approved=require_approved)
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--manifest', type=Path)
     parser.add_argument('--quality', type=Path, action='append', default=[])
+    parser.add_argument('--text-package', type=Path, help='签收逐镜故事身份并对到采用清单')
+    parser.add_argument('--before-generation', action='store_true', help='核对入队清单，允许有待生成的角色')
     args = parser.parse_args(argv)
     if not args.manifest and not args.quality:
         parser.error('Provide --manifest and/or --quality')
+    if (args.text_package and not args.manifest) or (args.before_generation and not args.text_package):
+        parser.error('--text-package 需要 --manifest；--before-generation 需要 --text-package')
     try:
         results = []
         if args.manifest:
-            results.append(validate_manifest(load(args.manifest), args.manifest.parent))
+            manifest = load(args.manifest)
+            results.append(validate_manifest(manifest, args.manifest.parent))
+            if args.text_package:
+                results.append(check_package_cast(manifest, args.text_package, require_approved=not args.before_generation))
         for path in args.quality:
             results.append(validate_quality(load(path), path.parent))
         print(json.dumps({'status': 'RECORD_VALID', 'results': results, 'scope': 'Recorded invariants/files only; no automatic aesthetic or video-continuity judgment'}, ensure_ascii=False, indent=2))

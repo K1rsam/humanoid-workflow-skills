@@ -30,6 +30,8 @@ description: 完整读取整本剧本并原子化为可追溯源事实；建立�
 每个原子必须含：稳定UID、episode_uid、scene_uid、source_start/end、verbatim text、sequence_index、参与人物、是否事件/状态、是否不可切断。
 
 ## 强制识别
+沿用每场已读的原子与人物别名，写出[逐场角色证据](../../../references/cast-coverage.md)中的 identities 和 sources。再读一遍场头未列名的动作、反应、手部与进出；在原行区分具体人、纯画外声音、台词提及和匿名环境群体。
+
 - 集号、场号、内外、日夜、地点
 - 人物与别名/称谓映射
 - 动作、反应、对白、旁白、画外音、内心独白、电话声等声音类别

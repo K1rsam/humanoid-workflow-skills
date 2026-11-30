@@ -6,9 +6,9 @@
 
 ## 给 Codex 的安装步骤
 
-1. 以当前项目根目录为安装目标。将 [V2.0.2 源码 ZIP](https://github.com/K1rsam/humanoid-workflow-skills/archive/refs/tags/v2.0.2.zip) 下载并解压到临时目录。也可先从正式 Release 查出该标签的提交号，按提交下载。以同一次发布的完整目录为准。也可用 Git 检出 `v2.0.2`。
+1. 以当前项目根目录为安装目标。将 [V2.1.0 源码 ZIP](https://github.com/K1rsam/humanoid-workflow-skills/archive/refs/tags/v2.1.0.zip) 下载并解压到临时目录。也可先从正式 Release 查出该标签的提交号，按提交下载。以同一次发布的完整目录为准。也可用 Git 检出 `v2.1.0`。
 2. 把源码 `.agents/skills/` 下的 `humanoid-one-click`、`ai-director-workflow`、`gpt-image25-asset-workflow` 三个目录原样装到目标项目的 `.agents/skills/`。含各自的脚本、参考、测试和隐藏子目录。安装前确认三套齐全。重复安装同版时核对后复用。已有不同版本时先备份已存在的同名原目录，再同批替换。失败时恢复原目录。已有本机参考图按本文的参考图路径保留。
-3. 核对一键工作流的 `metadata.version` 为 `2.0.2`，导演和生图的 `metadata.humanoid_release` 均为 `2.0.2`。导演组件版本为 2.33.0，生图为 2.7.1。读取三个本地入口和下面的首次开工说明。使用本机可用的 Python（通常为 `python` 或 `python3`）实际运行更新检查，记录返回的 `status`、`version` 和 `skills_root`。网络不可用或 GitHub 限流时，`fallback` 回执中可用的本地版本照常启用。
+3. 核对一键工作流的 `metadata.version` 为 `2.1.0`，导演和生图的 `metadata.humanoid_release` 均为 `2.1.0`。导演组件版本为 2.34.0，生图为 2.8.0。读取三个本地入口和下面的首次开工说明。使用本机可用的 Python（通常为 `python` 或 `python3`）实际运行更新检查，记录返回的 `status`、`version` 和 `skills_root`。网络不可用或 GitHub 限流时，`fallback` 回执中可用的本地版本照常启用。
 
 ```powershell
 python -X utf8 ".agents/skills/humanoid-one-click/scripts/update_from_github.py"
@@ -42,7 +42,7 @@ python -X utf8 ".agents/skills/humanoid-one-click/scripts/update_from_github.py"
 ## 统一质量验收
 
 - 同一部剧在不同电脑续做时，使用同一份正本、集数范围、已确认的审美与参考、正式资产清单和采用图。先完成全部文字审核。制图阶段用代表场次的实图核对身份、时辰、手中物和固定空间，再扩到全剧。
-- 逐集核对完整台词和动作、同场首尾接戏以及逐镜资产绑定。合并可连续承载的碎片。检查每段实际秒数、片内镜头是否有叙事作用，以及每片提示词首句「全程无BGM，无字幕。」。
+- 从原稿逐场登记实际入画的人，包含无名配角、被辨认的照片或回忆中的人。按段核对片头身份声明、逐镜动作旁引用和制图队列。跨段重现的同一人须有稳定身份和可辨认的参考。逐集核对完整台词、动作和首尾接戏。合并可连续承载的碎片。检查每段实际秒数、片内镜头是否有叙事作用，以及每片提示词首句「全程无BGM，无字幕。」。
 - 执行导演正式门禁和一键导出复核。MD 的资产引用使用一个 `@` 和 `[完整状态名加类型码]`，例如 `@[办事员默认状态CH]`。引用图片以 `角色-`、`场景-` 或 `道具-` 命名，尾部去除类型码。核对每条引用都有对应、已实审的 PNG。画面排除项在生图和实图审核执行。
 - 正式交付采用同一版通过复核的分镜 MD 和 `引用图片/`。即梦积分按实际回执汇报。细则读本轮所选版本的 [图片规范](.agents/skills/humanoid-one-click/references/image-rules.md)、[节奏与分段](.agents/skills/ai-director-workflow/references/pacing_v21.md) 和 [最终交付规则](.agents/skills/humanoid-one-click/references/final-delivery.md)。
 

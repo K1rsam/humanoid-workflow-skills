@@ -16,6 +16,8 @@ V2.31.0（Humanoid V1.7.0）现行口径：分镜组织沿用《五岁兽语奶�
 
 # Skill 11：分镜与剪辑
 
+选定景别与动作主体时，在原有镜头计划中同步分配[实际出镜卡](../../../references/cast-coverage.md)。另一个人在反打、回忆照片、插镜或下一片仍能辨认时，把准确身份和当时状态传给 14。镜头内只收实际可见人物。
+
 先读取项目根 references/current_rules_v2_21_0.md 与 references/cinematic_decision_layer_v2_21_1.md，并按需读取 storyboard_shot_logic_knowledge.md、eye_trace_coverage_economy_knowledge.md、current_exchange_pair_coverage_knowledge_v2_20_8.md、dialogue_action_reaction_coverage_knowledge_v2_20_9.md、vehicle_arrival_departure_highlight_coverage_knowledge_v2_20_7.md。
 
 2026-11-05分段更新：原剧本场次边界默认保留，即使相邻两场合计不到30秒也不一律合并。同场内合并无独立落点的人为碎片；真实信息、情绪、行动任务落点可保留片界并写具体理由。换图、普通走位或机位变化本身不强拆。详见`references/pacing_v21.md`。

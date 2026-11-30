@@ -1,0 +1,89 @@
+"""The actual final-export CLI must reconcile people before it can write anything."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+import unittest
+
+import test_text_handoff as fixtures
+
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "export_delivery.py"
+
+
+class CastExport(unittest.TestCase):
+    def setUp(self):
+        self.f = fixtures.TestHandoff()
+        self.addCleanup(self.f.doCleanups)
+        self.f.setUp()
+        self.out = self.f.root / "成片交付"
+        self.manifest = self.f.file("asset_manifest.json", {"assets": []})
+
+    def cli(self, source, *flags):
+        process = subprocess.run([sys.executable, "-B", "-X", "utf8", str(SCRIPT),
+                                  "--source", str(source), "--manifest", str(self.manifest),
+                                  "--title", "掌柜", "--output", str(self.out), *map(str, flags)],
+                                 capture_output=True, text=True, encoding="utf-8")
+        record = json.loads(process.stderr if process.returncode else process.stdout)
+        return process.returncode, record
+
+    def raw(self, *flags):
+        return self.cli(self.f.story, "--cast-coverage", self.f.root / "cast_coverage.json",
+                        "--batch", self.f.batch, "--original", self.f.source, *flags)
+
+    def test_missing_evidence_blocks_cap_only_and_publish(self):
+        (self.f.root / "cast_coverage.json").unlink()
+        for flags in (("--cap", "15", "--verify-only"), ("--project-config", self.f.config)):
+            code, result = self.cli(self.f.story, *flags)
+            self.assertNotEqual(code, 0)
+            self.assertIn("cast_coverage.json", result["error"])
+        self.assertFalse(self.out.exists())
+
+    def test_declared_and_station_bound_actor_still_needs_a_shot_binding(self):
+        script = fixtures.STORY.replace("一侧拍掌柜@[掌柜冬装CH]", "一侧拍掌柜")
+        self.f.file("locked.md", script)
+        for flags in (("--cap", "15", "--verify-only"), ("--project-config", self.f.config)):
+            code, result = self.raw(*flags)
+            self.assertNotEqual(code, 0)
+            self.assertIn("镜1", result["error"])
+            self.assertIn("掌柜冬装CH", result["error"])
+        self.assertFalse(self.out.exists())
+
+    def test_omitted_declaration_and_unrelated_original_block_before_image_check(self):
+        self.f.file("locked.md", fixtures.STORY.replace("掌柜是@[掌柜冬装CH]。\n", ""))
+        code, result = self.raw("--verify-only")
+        self.assertNotEqual(code, 0)
+        self.assertRegex(result["error"], "段首|人物CH绑定")
+        self.f.file("locked.md", fixtures.STORY)
+        self.f.file("原文.txt", "第1集\n无关剧本")
+        code, result = self.raw()
+        self.assertNotEqual(code, 0)
+        self.assertIn("哈希", result["error"])
+        self.assertFalse(self.out.exists())
+
+    def test_frozen_package_rejects_foreign_queue_even_with_same_person(self):
+        f = self.f
+        fixtures.handoff.freeze(f.args)
+        copied = f.file("替换队列.json", fixtures.handoff.load(f.args.output / fixtures.handoff.QUEUE))
+        with copied.open("ab") as stream:
+            stream.write(b"\n")
+        code, result = self.cli(f.args.output / fixtures.handoff.MD, "--batch", copied, "--verify-only")
+        self.assertNotEqual(code, 0)
+        self.assertIn("已冻结文字包", result["error"])
+        self.assertFalse(self.out.exists())
+
+    def test_registered_draft_from_another_project_does_not_cover_visible_person(self):
+        examples = SCRIPT.parents[2] / "gpt-image25-asset-workflow" / "examples"
+        self.manifest.write_bytes((examples / "example_asset_manifest.json").read_bytes())
+        fixtures.handoff.freeze(self.f.args)
+        self.f.source.unlink()  # Only the portable packet is available to the image workstation.
+        story = self.f.args.output / fixtures.handoff.MD
+        for flags in (("--verify-only",), ()):
+            code, result = self.cli(story, *flags)
+            self.assertNotEqual(code, 0)
+            self.assertIn("掌柜冬装CH", result["error"])
+        self.assertFalse(self.out.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

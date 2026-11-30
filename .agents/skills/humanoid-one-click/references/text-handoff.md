@@ -12,13 +12,16 @@ python -X utf8 $h freeze --source $original --storyboard $lockedMD --batch $batc
 
 - `--source` 是已确认的原剧本，包只登记文件名与 SHA-256。分镜、资产和独审记录均须覆盖开工选定范围。已有素材使用逻辑标识、参考用途和内容哈希。需要指定实图时，通过共享素材库的哈希定位或随素材单独交接。把外部参考登记为 `reference_assets`，其中每项包含 `id/sha256/purpose`，各队列行可引用相应 id。生图端核实照片哈希再使用。三份文字均可在接收机阅读。
 - `--storyboard` 是完整的定稿基础分镜 MD，字节原样冻结。新稿按最终规范在场级清单写类别前缀，片段正文使用无类别前缀的 `@[完整名称CH/SC/PR]`。由队列和实际逐集引用同步生成另外两份 MD。母版仅作图像依赖且未出镜时，索引明确区分其用途。
+- `--cast-coverage` 可指定导演按原稿制作的角色出镜记录，默认读取 `--config` 同目录的 `cast_coverage.json`。用正本、镜号和当前状态逐个核对可见者，兼顾听者、沉默配角、照片或屏内需要辨认的脸。对原稿里只被提及的人、纯画外声、无法辨认的背景人群登记实际用途。验证失败时按定位修正原稿解读、分镜或三库，并重签受影响的独审。冻结后记录随 `state/` 携带，离线接收可重验。
 - `--config` 接导演 `state/project_config.json`。`--choices` 接小型开工选项 JSON，从已确认选项取值，含 `asset_medium`、`aesthetic_direction`、`reference_purpose`（无外部参考亦可填明）、`asset_aspect_ratio`、`episodes`（如 `[1,2,3]` 或 `"1-3"`）、`image_route`、`image_aesthetic_profile`、`reuse_scope` 和用得到的 `reference_assets/image_settings`。均已写入导演配置时可省略 choices。精致年代偶像填 `period_idol`，其他已定审美填 `project`。模型、成片画幅、站位与上限遵从原配置。
 - `--batch` 接实际提交批次 JSON 数组。每项必有 `reference/prompt`。新队列用完整逻辑键数组 `depends_on` 标明身份母版、空间母版等依赖，独立资产填 `[]`。旧队列可配 `--registry state/asset_context.json`，其中 `assets[].reference_tag/asset_id/parent_asset_id` 提供同一映射。每行可保留 `asset_kind/board_layout/state_reason/bundle_ok/bundle_reason/design_constraints/review_focus` 等制图信息。补齐种子母版后再冻结。成稿与实际画面不符时回导演局修受影响稿件并重锁对应独审。
-- 每个 `--review` 是已完成独审的结果，字段 `status: "PASS"`、`source_sha256`、`storyboard_sha256`、完整集号数组 `episodes` 和未解决硬伤 `findings: []`。单份覆盖全稿时使用实际文件 SHA-256。分批独审按每个审阅批次重复传入 `--review`，由 `python -X utf8 $h scope-hash $lockedMD 6-10` 计算本批正文摘要。修复后只重审受影响批次/接缝再签摘要。既有 review.json 的源、稿、集数、硬伤修闭证据由导演核准后映射到这些字段；计算摘要本身不构成审阅。制作台账保留完整审阅记录。
+- 每个 `--review` 是已完成独审的结果，字段 `status: "PASS"`、`source_sha256`、`storyboard_sha256`、覆盖同一批角色证据的 `cast_sha256`、完整集号数组 `episodes` 和未解决硬伤 `findings: []`。单份覆盖全稿时使用实际文件 SHA-256。分批独审按每个审阅批次重复传入 `--review`，由 `python -X utf8 $h scope-hash $lockedMD 6-10 --cast-coverage $cast` 计算本批正文和人物证据摘要。独审先从原稿查漏，复核哪些人确实出镜和哪些只在声音、台词中出现，再将这两个值记入回执。修复后只重审受影响批次/接缝再签摘要。既有 review.json 的源、稿、集数、硬伤修闭证据由导演核准后映射到这些字段；计算摘要本身不构成审阅。制作台账保留完整审阅记录。
 - `TEXT_ANCHOR` 用文字站位。已选 `MD_FIRST_DEMAND_BASED` 时加 `--layout-plan $textPlan`，采用现有导演布局计划字段：各 `layouts[]` 用 `PENDING`、真实开镜线稿 `prompt` 和 `depends_on`（本集实际基础键）。所有片段无需图时可用零张的按需决定。冻结包不绑定任何真实站位文件。
 - 成功回执提供包清单 SHA-256。包中只有三份 MD、`handoff.json` 和供生图接收的 `state/`。完整包整体移动，三份 MD 可单独供人阅读。相同输入重复冻结可复用。局修后重新冻结到同一 `--output`，追加 `--replace-sha256 <当前包回执的散列>`。脚本验证原包与新包后切换；已知上一版在提交后回收，中断重试自动恢复。图片阶段在自己的检查点记录实际消费的包哈希，修订到达时只失效变化项及其依赖。
 
 ## 接收与回执
+
+V2 文字包包含三份可读 MD，人物核对资料保存在包内的 `state/cast_coverage.json`。V1 包的旧回执仍可用于有据替换原包及事务恢复。接续旧包制图时从正本补查人物，运行 `freeze` 并用原回执的 `--replace-sha256` 原位升级，有效的已审图按身份和哈希复用。
 
 ```powershell
 python -X utf8 $h verify $textPack --expect-sha256 $receiptHash
