@@ -13,7 +13,7 @@ import json
 import re
 import sys
 
-from check_base_image_prompts import age_bounds
+from check_base_image_prompts import SELECTED, age_bounds, bust_observations, classify_character_figure_tier
 
 VERSION = '2.0.0'
 CHECKS = ('script_fidelity', 'project_aesthetics', 'cast_distinction',
@@ -222,7 +222,125 @@ def verify_cast_age(row, binding, ref):
         require(overlaps(age), f'采用图年龄与导演当前年龄不一致 {ref} / {row["age"]} / {binding["age_stage"]}')
 
 
-def validate_cast_images(manifest, cast_coverage, queue, *, require_approved=True):
+THICK_COSTUME = re.compile(r'厚(?:重的?)?(?:棉衣|毛衣|外套|大衣|斗篷|披风)|厚呢(?:大衣|外套)|羽绒(?:服|衣|袄)|棉(?:服|袄|大衣)|防寒服|裹毯|护甲|铠甲')
+OBSCURED_BUST = re.compile(
+    r'(?:遮挡|遮住|挡住|掩住|遮蔽|盖住)[^，,。；;]{0,9}(?:前胸|胸型|胸峰|上围|胸部|胸线)'
+    r'|(?:前胸|胸型|胸峰|上围|胸部|胸线)[^，,。；;]{0,12}(?:被遮|难以辨认|无法分辨|不可见)'
+)
+REVIEW_SOURCE = re.compile(r'母版|参考图|上一?版|旧[图版]|初[稿版]|修前|送模|提示词|理想|设计[稿目]|应当|应该|应呈现|要求画出')
+BODY_FAILURE = re.compile(
+    r'(?:胸型|胸部|前胸|胸峰|上围|胸线|胸围|腿身|腿长|双腿)[^，,。；;]{0,12}'
+    r'(?:扁平|偏平|偏小|偏短|太短|不足|不够|压扁|压平|失败|不达标|不合格|需返修)'
+    r'|侧面(?:看起来|依然|仍然|显得|仍|较|略|更)*(?:扁平|偏平|偏薄)'
+    r'|(?:没有|未见|缺少|看不到)(?:自然|明显|足够)?(?:丰满胸型|饱满胸型|胸部体量|修长腿身)'
+)
+
+
+def costume_observation(asset, base):
+    """Read the costume check from the quality record already verified by validate_manifest."""
+    quality_path = resolved(asset['quality_record'], base)
+    quality = load(quality_path)
+    check = quality['checks']['costume_structure']
+    require(quality['passed'] is True and quality['inspection_level'] in {'image', 'video'} and
+            check['status'] == 'pass', f'缺少通过的服装结构实图检查 {asset["asset_id"]}')
+    images = [i for i in quality['images'] if i['image_id'] in check['image_ids']]
+    final = asset['final_image']
+    require(any(i['sha256'] == final['sha256'] and
+                resolved(i['path'], quality_path.parent).resolve() == resolved(final['path'], base).resolve()
+                for i in images), f'服装结构检查须直接引用本次采用板的实图 ID {asset["asset_id"]}')
+    return check['note'], {i['sha256'] for i in images}
+
+
+def directly_observed(note, row):
+    # Shared anatomical terms are expected. Both actual views still need their own observations.
+    observed = [s.strip() for s in re.split(r'[。；;\n]', note) if s.strip() and not REVIEW_SOURCE.search(s)]
+    prompt = row.get('prompt', '')
+    independent = [s for s in observed if s not in prompt]
+    return (bust_observations('。'.join(observed)) == {'fullness', 'front', 'side'}
+            and {'front', 'side'} <= bust_observations('。'.join(independent)))
+
+
+def unresolved_figure_failure(note):
+    for clause in re.split(r'[，,。；;\n]', note):
+        # A comparison can describe a defect in the previous/master image.
+        current = re.split(r'本板|本图|成图|当前板', clause)[-1]
+        current = re.sub(r'(?:没有|并未|并不|未被)(?:被)?(?:压平|压扁|偏平|偏小|偏短|扁平)', '', current)
+        if not REVIEW_SOURCE.search(current) and BODY_FAILURE.search(current):
+            return True
+    return False
+
+
+def observed_thick_layers(note):
+    for sentence in re.split(r'[。；;\n]', note):
+        if (OBSCURED_BUST.search(sentence)
+                and (THICK_COSTUME.search(sentence) or re.search(r'棉层|填充层|厚夹层|保暖夹层|厚衣|绗缝层|甲片', sentence))
+                and not re.search(r'(?:没有|未|不)(?:被)?(?:遮|挡|盖|掩)', sentence)):
+            return True
+    return False
+
+
+def check_costumed_bust(row, asset, char, assets, characters, batch, base):
+    ref = row['reference']
+    require(base is not None, f'采用导演选定体型需要清单目录与实图质检记录 {ref}')
+    tier = classify_character_figure_tier(ref, row.get('prompt', ''), figure_profile=row.get('figure_profile'),
+                                          age=row.get('age'), age_stage=row.get('age_stage'),
+                                          figure_profile_reason=row.get('figure_profile_reason'))
+    require(tier == SELECTED and (text(row.get('story_character_id')) or text(row.get('identity_id'))),
+            f'采用造型与导演选定的本人年龄、身份或阶段冲突 {ref}')
+    note, hashes = costume_observation(asset, base)
+    require(not unresolved_figure_failure(note), f'服装结构实审仍有胸型或腿身不达标观察 {ref}')
+    if directly_observed(note, row):
+        return
+    require(THICK_COSTUME.search(row.get('wardrobe_signature') or '') and observed_thick_layers(note),
+            f'成图须独立记录丰满胸型、正面衣片容量与侧面胸峰轮廓 {ref}；不符合应返修')
+    master_hash = char['identity_master']['sha256']
+    require(master_hash in hashes and master_hash != asset['final_image']['sha256'],
+            f'厚衣遮挡需同时引用本板与已审同龄身形母版实图 {ref}')
+    binding = asset['bindings'][0]
+    for master in assets.values():
+        if (master['status'] not in FINAL or master['asset_kind'] != 'character' or
+                master['final_image']['sha256'] != master_hash or len(master['bindings']) != 1):
+            continue
+        source = master['bindings'][0]
+        source_char = characters[source['character_id']]
+        source_row = batch.get(master['canonical_name'] + 'CH', {})
+        current_age = age_bounds(row.get('age'))
+        master_age = age_bounds(source_row.get('age')) or age_bounds(source['age_stage'])
+        if (source_char['story_character_id'] != char['story_character_id'] or
+                any(source[k] != binding[k] for k in ('identity_id', 'identity_version', 'age_stage')) or
+                not current_age or master_age != current_age):
+            continue
+        master_note, _ = costume_observation(master, base)
+        if not unresolved_figure_failure(master_note) and directly_observed(master_note, source_row):
+            return
+    raise RecordError(f'厚衣遮挡缺少同一身份同龄版本、已直接观察正侧形体的采用母版 {ref}')
+
+
+def check_standalone_batch(manifest, queue, base):
+    """A standalone image job uses its actual director-selected batch as the state authority."""
+    batch = unique_rows(queue, 'reference', '实际制图队列')
+    characters = unique_rows(manifest['characters'], 'character_id', '生图角色')
+    assets = unique_rows(manifest['assets'], 'asset_id', '生图资产')
+    reviewed = 0
+    for ref, row in batch.items():
+        if row.get('figure_profile') != SELECTED:
+            continue
+        asset = assets.get(row.get('asset_id', ref))
+        require(asset and asset['asset_kind'] == 'character' and asset['status'] in FINAL and
+                asset['canonical_name'] + 'CH' == ref and len(asset['bindings']) == 1,
+                f'所选状态与正式采用的单人板不符 {ref}')
+        binding = asset['bindings'][0]
+        char = characters[binding['character_id']]
+        require((not row.get('story_character_id') or row['story_character_id'] == char['story_character_id'])
+                and (not row.get('identity_id') or row['identity_id'] == binding['identity_id']),
+                f'所选状态与所采用人物身份不符 {ref}')
+        verify_cast_age(row, binding, ref)
+        check_costumed_bust(row, asset, char, assets, characters, batch, base)
+        reviewed += 1
+    return {'selected_boards_checked': reviewed}
+
+
+def validate_cast_images(manifest, cast_coverage, queue, *, require_approved=True, manifest_base=None):
     """Join verified shot identities to the V2 manifest (itself checked by validate_manifest)."""
     identities = unique_rows(cast_coverage['identities'], 'id', '导演故事角色')
     characters = unique_rows(manifest['characters'], 'character_id', '生图角色')
@@ -277,6 +395,8 @@ def validate_cast_images(manifest, cast_coverage, queue, *, require_approved=Tru
         require(not row.get('identity_id') or row['identity_id'] == binding['identity_id'],
                 f'采用图与签收的 identity_id 不一致 {ref}')
         verify_cast_age(row, binding, ref)
+        if require_approved and row.get('figure_profile') == SELECTED:
+            check_costumed_bust(row, asset, char, assets, characters, batch, manifest_base)
         key = (person, binding['age_stage'])
         prior = same_age.setdefault(key, char)
         if prior['identity_id'] != char['identity_id']:
@@ -534,7 +654,7 @@ def validate_manifest(record, base):
         require({p.name.casefold() for p in entries} == filenames, 'Unregistered or missing files in export directory')
     return {'project_id': record['project_id'], 'record_status': 'RECORD_VALID', 'assets': len(assets), 'released_assets_checked': final_count}
 
-def check_package_cast(manifest, folder, *, require_approved):
+def check_package_cast(manifest, folder, *, require_approved, manifest_base=None):
     scripts = Path(__file__).resolve().parents[2] / 'humanoid-one-click' / 'scripts'
     require((scripts / 'text_handoff.py').is_file(), '文字包验签需要同版一键工作流')
     sys.path.insert(0, str(scripts))
@@ -545,26 +665,31 @@ def check_package_cast(manifest, folder, *, require_approved):
     require(coverage.is_file(), '此文字包缺逐镜出镜身份；先回原剧本补录并重新冻结')
     return validate_cast_images(manifest, text_handoff.load(coverage),
                                 text_handoff.load(folder / text_handoff.QUEUE),
-                                require_approved=require_approved)
+                                require_approved=require_approved, manifest_base=manifest_base)
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--manifest', type=Path)
     parser.add_argument('--quality', type=Path, action='append', default=[])
-    parser.add_argument('--text-package', type=Path, help='签收逐镜故事身份并对到采用清单')
+    selected = parser.add_mutually_exclusive_group()
+    selected.add_argument('--text-package', type=Path, help='签收逐镜故事身份并对到采用清单')
+    selected.add_argument('--prompt-batch', type=Path, help='独立生图正式采用时，用导演实际送模队列核对所选状态的实图')
     parser.add_argument('--before-generation', action='store_true', help='核对入队清单，允许有待生成的角色')
     args = parser.parse_args(argv)
     if not args.manifest and not args.quality:
         parser.error('Provide --manifest and/or --quality')
-    if (args.text_package and not args.manifest) or (args.before_generation and not args.text_package):
-        parser.error('--text-package 需要 --manifest；--before-generation 需要 --text-package')
+    if ((args.text_package or args.prompt_batch) and not args.manifest) or (args.before_generation and not args.text_package):
+        parser.error('--text-package / --prompt-batch 需要 --manifest；--before-generation 需要 --text-package')
     try:
         results = []
         if args.manifest:
             manifest = load(args.manifest)
             results.append(validate_manifest(manifest, args.manifest.parent))
             if args.text_package:
-                results.append(check_package_cast(manifest, args.text_package, require_approved=not args.before_generation))
+                results.append(check_package_cast(manifest, args.text_package, require_approved=not args.before_generation,
+                                                  manifest_base=args.manifest.parent))
+            if args.prompt_batch:
+                results.append(check_standalone_batch(manifest, load(args.prompt_batch), args.manifest.parent))
         for path in args.quality:
             results.append(validate_quality(load(path), path.parent))
         print(json.dumps({'status': 'RECORD_VALID', 'results': results, 'scope': 'Recorded invariants/files only; no automatic aesthetic or video-continuity judgment'}, ensure_ascii=False, indent=2))

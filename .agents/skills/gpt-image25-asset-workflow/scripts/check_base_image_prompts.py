@@ -205,12 +205,64 @@ def _find_positive_hit(pattern, prompt):
     return None
 
 
+BUST_NOUN = r"(?:胸型|胸形|胸部|胸线|胸围|上围|前胸)"
+FULLNESS = r"(?:丰满|丰盈|饱满|丰挺)"
+BUST_FULLNESS = re.compile(
+    BUST_NOUN + r"(?:的?(?:轮廓|体量|曲面|线条|量感))?(?:自然|明显|立体|圆润|较为|更显|依然|保持|足够|显得|十分|很)*" + FULLNESS
+    + r"|" + FULLNESS + r"(?:而?(?:自然|立体|圆润))?的?" + BUST_NOUN
+    + r"|(?:胸部|前胸|上围)(?:体量|容量|量感)(?:充足|充盈|充沛)"
+)
+# The front panel must reveal width/volume or a shaping seam. Side-on, look for
+# projection or the contour returning below the bust. Layout/cropping words cannot supply either.
+VIEW = re.compile(r"(?P<front>正面|正视图)|(?P<side>侧面|侧视图)|背面|背视图|头像|侧脸")
+BUST_DETAIL = r"(?:前胸|上胸|下胸|胸前|胸部|胸型|胸形|胸线|胸廓|胸峰|胸围|胸侧|胸省|胸片|上围)"
+LOCAL_DETAIL = r"(?:(?!裤|臀|腿|袖|裙摆|肩部|腰线|腰部)[^，,、。；;\n]){0,18}"
+FRONT_SHAPE = re.compile(
+    BUST_DETAIL + LOCAL_DETAIL + r"(?:弧面|弧线|弧度|圆弧|向两侧展开|向两侧延展|宽度|容量|余量|容积|撑起前片)"
+    + r"|(?:弧形|立体|成形)(?:胸省|胸片)|(?:胸省|公主线)" + LOCAL_DETAIL + r"(?:塑出|托出|承托|勾勒)" + LOCAL_DETAIL + BUST_NOUN
+)
+SIDE_SHAPE = re.compile(
+    BUST_DETAIL + LOCAL_DETAIL + r"(?:向前(?:自然)?(?:隆起|凸出|突出|延伸|撑起|起伏|展开)|前(?:凸|突|伸|隆|凸量|凸度)|前向投影|前伸量|突出量)"
+    + r"|(?:前凸|前突|向前(?:隆起|突出|凸出))的?" + BUST_DETAIL
+    + r"|(?:下胸|胸部下缘|胸下缘|胸峰下方)" + LOCAL_DETAIL + r"(?:回收|回落|收回|内收|收向)"
+    + r"|(?:向外|向前|前缘)" + LOCAL_DETAIL + r"(?:前胸|胸部|胸型)(?:弧顶|弧峰)"
+    + r"|胸峰到(?:腰腹|腰部|肋下)(?:前缘)?的(?:进深|深度差)"
+)
+BODY_NEGATIVE = re.compile(r"严禁|禁止|避免|没有|未(?:见|能|呈现|体现|显示|达到)|不(?:要|够|足|应|得|可|显|呈现|明显|突出|饱满|丰满)|欠缺|缺少|偏平|扁平|压平|已?削弱|待(?:修|补)")
+
+
+def positive_body_detail(pattern, clause):
+    for part in re.split(r"[，,、。；;\r\n]|但是|但|而是|改为", clause):
+        # 无省/无缝 describe the textile, not a rejected body shape.
+        part = re.sub(r"无(?:胸省|省道|省|钢圈|缝)|不透(?:明|视)?", "", part)
+        if not BODY_NEGATIVE.search(part) and _find_positive_hit(pattern, part):
+            return True
+    return False
+
+
+def bust_observations(prose):
+    """Return positive fullness, front shaping and side projection; keep each description with its view."""
+    prose = LITERAL.sub(" ", prose)
+    found = set()
+    if positive_body_detail(BUST_FULLNESS, prose):
+        found.add("fullness")
+    for sentence in re.split(r"[。；;\r\n]", prose):
+        views = list(VIEW.finditer(sentence))
+        for index, view in enumerate(views):
+            if view.lastgroup:
+                end = views[index + 1].start() if index + 1 < len(views) else len(sentence)
+                shape = FRONT_SHAPE if view.lastgroup == "front" else SIDE_SHAPE
+                if positive_body_detail(shape, sentence[view.end():end]):
+                    found.add(view.lastgroup)
+    return found
+
+
 # Neutral fit, a tailored waist or long legs alone belong in ordinary costume descriptions too.
 SPECIAL_FIGURE = re.compile(GLAMOUR_BODY_WORDS.pattern
+                            + "|" + BUST_FULLNESS.pattern
                             + r"|(?:丰满|丰盈|饱满)(?:挺拔|立体)?的?(?:胸|上围)|(?:胸型|胸线|上围)(?:立体)?(?:丰满|丰盈|饱满)"
                               r"|[翘挺]臀|臀线(?:挺翘|上翘)|沙漏(?:型|般)?(?:体态|身段|轮廓)|九头身(?:超模|模特)")
 MODEST_FIT = re.compile(r"高领|闭合领口|封闭(?:式)?领口|领口[\u4e00-\u9fff]{0,6}(?:封闭|闭合|端庄|得体)|领扣[\u4e00-\u9fff]{0,4}扣齐|不露沟|不露乳沟")
-BODY_SHAPE = re.compile(r"沙漏|胸腰臀|凹凸|上围|胸型|胸线|胸部轮廓|胸臀")
 WORK_CONTEXT = re.compile(r"保暖|御寒|寒冬|风雪|冬装|防护|狩猎|林场|劳作|劳动|作业|制服|负伤|受伤|落水|裹毯|逃难|丧服|守丧|连戏")
 CONTINUITY = re.compile(r"同一|同套|原套|原衣|原装|连续|接戏|连戏|未换|来不及换|无暇换|仍穿|沿穿|制服|工装")
 
@@ -237,8 +289,12 @@ def figure_issues(row, prompt, period_idol):
     if tier == SELECTED:
         if not ages:
             problems.append(("FIGURE_AGE_NOT_IN_PROMPT", "在送模提示词写入本人当场年龄或已确认范围，含换装状态。"))
+        bust = bust_observations(prompt)
+        if "fullness" not in bust:
+            problems.append(("ADULT_FEMALE_BUST_FULLNESS_MISSING", "在本人着装造型中写清丰满的胸型或上围体量。"))
+        if not {"front", "side"} <= bust:
+            problems.append(("ADULT_FEMALE_BUST_VIEWS_MISSING", "分别写出正面前胸衣片的弧面或容量、侧面胸峰的前向轮廓；厚衣可按已审母版说明内层身形。"))
         for pattern, code, message in (
-            (BODY_SHAPE, "ADULT_FEMALE_CURVE_PROPORTION_MISSING", "补入母版锁定的着装身形与正侧面胸腰臀轮廓。"),
             (LONG_LEG_ANCHOR, "ADULT_FEMALE_CURVE_PROPORTION_MISSING", "补入与母版一致的修长比例。"),
             (MODEST_FIT, "MODEST_NECKLINE_MISSING", "写出正式衣装的得体领口或覆盖结构。"),
         ):

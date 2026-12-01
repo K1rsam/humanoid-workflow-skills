@@ -359,7 +359,8 @@ def main() -> int:
             handoff.check_prompt_batch(design_queue, {"image_aesthetic_profile": cast.aesthetic_profile})
         manifest = records.load(args.manifest)
         images = index_approved_images(manifest, args.manifest.parent, layout_report, records)
-        cast_images = records.validate_cast_images(manifest, cast.ledger, design_queue, require_approved=True)
+        cast_images = records.validate_cast_images(manifest, cast.ledger, design_queue, require_approved=True,
+                                                 manifest_base=args.manifest.parent)
         selected = collect_referenced_images(references, images)
         md_name = f"{title}_全剧提示词_最终版.md"
         md_bytes = markdown.encode("utf-8")

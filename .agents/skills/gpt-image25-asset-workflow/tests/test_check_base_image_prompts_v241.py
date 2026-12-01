@@ -86,12 +86,14 @@ class TieredFigureAndWardrobeV290Tests(unittest.TestCase):
         "16:9 五视图：左侧三栏全身，左一正面与左二标准90度纯侧面自锁骨上方裁切，头部、下巴、胡须与颈部完全不入画；"
         "左三完整背面头顶留白；右侧上下两格头像。"
     )
+    BUST = "胸型自然丰满。正面胸前衣片形成饱满弧面；90度侧面胸峰向前隆起。"
 
     def selected(self, *, reference="林青礼服CH", clothing="象牙白山羊绒修身针织衫", occasion="家宴", age=22):
         return dict(reference=reference, age=age, figure_profile="adult_glamour_female",
                     figure_profile_reason="导演按本剧人物卡选定的明艳成年女主状态", story_character_id="LQ",
                     wardrobe_occasion=occasion, wardrobe_signature=clothing,
-                    prompt=self.LAYOUT + "22岁明艳女主，皮肤白皙通透，短发。正面与纯侧面沿用母版的胸腰臀轮廓和修长腿身比例，领口端庄。" + clothing)
+                    prompt=self.LAYOUT + "22岁明艳女主，皮肤白皙通透，短发。" + self.BUST +
+                    "沿用同一人的修长腿身比例，领口端庄。" + clothing)
 
     def test_classifies_adult_glamour_female_vs_protected_roles(self):
         self.assertEqual(
@@ -124,11 +126,41 @@ class TieredFigureAndWardrobeV290Tests(unittest.TestCase):
             self.LAYOUT
             + "22岁明艳女主，皮肤白皙通透，微卷大波浪长发配珍珠发卡；高挑大长腿模特身材，"
             + "左一正面与左二90度侧面立体展现前凸后翘的饱满胸型、纤细收腰与圆润翘臀，领口端庄封闭不露沟；"
+            + "正面胸省为前片留出容量，纯侧面前胸自然前凸。"
             + "象牙白山羊绒修身针织衫配浅丁香紫高腰垂感真丝过膝半裙与精致低跟短靴。"
         )
         res = check_batch([{**self.selected(reference="林澄春秋家宴态CH"), "prompt": prompt}])
         self.assertEqual("PASS", res["status"])
         self.assertEqual([], res["warnings"])
+
+    def test_fullness_and_view_specific_geometry_are_independent(self):
+        row = self.selected()
+        fullness = "ADULT_FEMALE_BUST_FULLNESS_MISSING"
+        views = "ADULT_FEMALE_BUST_VIEWS_MISSING"
+        cases = [
+            ("胸省配合收腰使整体胸腰臀曲线饱满。", {fullness, views}),
+            ("饱满而自然的胸腰臀曲线，沙漏身材。", {fullness, views}),
+            ("胸型饱满。正面衣纹细密，侧面裙褶垂直。", {views}),
+            ("正面胸省留出容量，侧面胸峰向前隆起。", {fullness}),
+            ("胸型丰满度不足。正面胸省留出容量，侧面胸峰向前隆起。", {fullness}),
+            ("胸型丰满。正面胸片有弧度，侧面胸峰没有向前隆起。", {views}),
+            ("“胸型丰满。正面胸片有弧面，侧面胸峰自然前凸。”", {fullness, views}),
+            ("胸型明显丰盈。正面无省针织贴合前胸呈立体弧面；侧面胸峰有自然前伸量。", set()),
+            ("上围体量充足。正面胸省留足容量；侧面上衣向外撑成胸部弧顶。", set()),
+        ]
+        for style in ("period_idol", "project"):
+            for description, expected in cases:
+                with self.subTest(style=style, description=description):
+                    current = dict(row, prompt=row["prompt"].replace(self.BUST, description))
+                    self.assertEqual(expected, {i["code"] for i in check_batch([current], aesthetic_profile=style)["issues"]})
+
+    def test_unselected_states_need_no_bust_description(self):
+        for age, profile in ((13, "minor"), (27, "general"), (62, "elder")):
+            row = dict(reference="林青日常CH", age=age, figure_profile=profile,
+                       prompt=self.LAYOUT + f"{age}岁林青，短发，自然体态，肤色干净，棉麻衬衫。")
+            self.assertEqual("PASS", check_batch([row])["status"])
+            row["prompt"] += "胸部明显丰盈。"
+            self.assertIn("INAPPROPRIATE_GLAMOUR_BODY_TARGET", [i["code"] for i in check_batch([row])["issues"]])
 
     def test_director_selected_design_requires_repair_before_freeze(self):
         prompt = (
