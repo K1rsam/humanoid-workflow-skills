@@ -2,12 +2,12 @@
 name: ai-director-workflow
 description: 当用户输入“调用导演”时必须使用此整本工作流。按指定阶段处理完整中文或双语短剧剧本，保留逐字真源、Natural Runtime、表演、文字站位锚点、空间道具连续、镜头决策、动作/VFX、跨卡接口和全部QA，以只读SoulInk v28层交付分镜、资产提示词库和集数索引。Humanoid 默认使用文字锚点，站位图按用户当次启用。
 metadata:
-  version: 2.35.3
-  humanoid_release: "2.2.4"
+  version: 2.35.4
+  humanoid_release: "2.2.5"
   status: production
 ---
 
-# AI Director Orchestrator V2.35.3
+# AI Director Orchestrator V2.35.4
 
 ## Humanoid 项目交付
 
@@ -26,6 +26,8 @@ metadata:
 一键和单独调用导演共用 [片长与分段规则](references/pacing_v21.md#场次优先的分段)。Seedance 2.0 的生成片段为 4–15 秒，Seedance 2.5 为 4–30 秒，且服从已锁的更低上限。短于 4 秒的片段返回 05 调整。逐对审查同场片界并合并能连续承载的碎片。片内单镜按声画节奏定时。
 
 05–18 共用[节奏与声窗](references/pacing_v21.md)、[仿真人镜头规则](references/humanoid_live_action.md)和[表演、摄影与岗位交接](references/humanoid_craft_and_roles.md)。按同一源稿先排声音与动作，再决定切点和片界。每个片段的前缀以“全程无BGM，无字幕。”开头。长剧正常分批精编，作者手写逐镜声画，机械处理格式、时间与核验。每批及全集运行 `scripts/humanoid_prompt_quality.py <分镜MD> --cap <已锁上限>`；新剧本从 01 起按[场头与接缝证据](references/text_batch_evidence.md)运行 `source`，核对源材料与所选范围；整编及独审用 `seams` 查看实际首末镜，`approve` 登记已读边界，文字定稿前以 `seams --require-reviewed` 复验。阶段状态只保存当前证据路径与哈希。
+
+03 从原场的取放、指认、交接及观察者反应登记[动作与用图](references/source-actions.md)，核到执行镜头、场头和集数。15/17 对实际导出的镜文运行对白演法与短镜复审（见[导演工艺](references/humanoid_craft_and_roles.md)）。查实错词回到主创改写；同一机位是否合镜、同一语气是否符合本场，由独审带着台词和前后镜判断。18 在[签发文字包](../humanoid-one-click/references/text-handoff.md)时同时复验。
 
 ### 阶段 03 三库拆解颗粒度硬规范（防止场景与道具欠拆与捆绑）
 

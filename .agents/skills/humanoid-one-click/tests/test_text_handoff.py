@@ -53,7 +53,7 @@ class TestHandoff(unittest.TestCase):
             dict(asset_id="C1",reference="掌柜母版CH",age_stage="adult",depends_on=[],prompt="掌柜，银灰短发，面部轮廓方正。"),
         ]
         self.batch=file("rows.json",self.rows)
-        self.coverage=dict(schema="humanoid-cast/v1",source_sha256=handoff.digest(self.source.read_bytes()),
+        self.coverage=dict(schema="humanoid-cast/v1",action_bindings=[],source_sha256=handoff.digest(self.source.read_bytes()),
             identities=[dict(id="keeper",aliases=["掌柜"],refs=["掌柜冬装CH"])],
             sources=[dict(id="keeper",kind="visible",line=2,quote="掌柜核账")],
             cards=[dict(scene="1-1",segment=1,shot_count=1,
@@ -102,6 +102,24 @@ class TestHandoff(unittest.TestCase):
         self.file("review.json",self.review_data)
         self.file("rows.json",[{**self.rows[0],"episodes":[2]},*self.rows[1:]])
         with self.assertRaisesRegex(ValueError,"实际"): handoff.freeze(self.args)
+
+    def test_freeze_rejects_missing_source_action_ledger_and_absent_positive_prop(self):
+        del self.coverage["action_bindings"]
+        self.review_data["cast_sha256"]=handoff.cast_scope_hash(self.coverage,[1])
+        self.file("review.json",self.review_data)
+        self.file("cast_coverage.json",self.coverage)
+        with self.assertRaisesRegex(ValueError,"action_bindings"):
+            handoff.freeze(self.args)
+        self.coverage["action_bindings"]=[]
+        self.source.write_text(self.source.read_text("utf8")+"\n△掌柜摸出手机。",encoding="utf8")
+        self.coverage["source_sha256"]=handoff.digest(self.source.read_bytes())
+        self.review_data.update(source_sha256=self.coverage["source_sha256"],
+                                cast_sha256=handoff.cast_scope_hash(self.coverage,[1]))
+        self.file("review.json",self.review_data)
+        self.file("cast_coverage.json",self.coverage)
+        with self.assertRaisesRegex(ValueError,"源动作尚未判定.*手机"):
+            handoff.freeze(self.args)
+        self.assertFalse(self.args.output.exists())
 
     def test_wrong_file_digest_and_manifest_escape(self):
         record=handoff.freeze(self.args)
@@ -180,7 +198,7 @@ class TestHandoff(unittest.TestCase):
         handoff.freeze(self.args)
         out=self.args.output
         old=handoff.load(out/handoff.MANIFEST)
-        del old["files"][handoff.CAST],old["checks"]["cast_coverage"],old["checks"]["character_design"]
+        del old["files"][handoff.CAST],old["checks"]["cast_coverage"],old["checks"]["character_design"],old["checks"]["source_asset_bindings"]
         (out/handoff.CAST).unlink()
         old["schema"]=handoff.LEGACY_SCHEMA
         (out/handoff.MANIFEST).write_bytes(handoff.packed(old))
@@ -285,7 +303,7 @@ class TestHandoff(unittest.TestCase):
                 handoff.check_files(out)
         old=handoff.load(out/handoff.MANIFEST)
         old["schema"]=handoff.CAST_SCHEMA
-        del old["checks"]["character_design"]
+        del old["checks"]["character_design"],old["checks"]["source_asset_bindings"]
         (out/handoff.MANIFEST).write_bytes(handoff.packed(old))
         with self.assertRaisesRegex(ValueError,"旧 V2"):
             handoff.check_files(out)

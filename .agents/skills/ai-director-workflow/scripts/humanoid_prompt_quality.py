@@ -6,6 +6,8 @@ import re
 from collections import Counter
 from pathlib import Path
 
+from dialogue_direction import inspect_dialogue_direction
+
 
 OPENING = "全程无BGM，无字幕。"
 PREFIX_LINE = re.compile(r"(?m)^(前缀[：:])([^\r\n]*)")
@@ -780,7 +782,9 @@ def audit_markdown_file(path: Path, facts: dict | None = None, waivers: dict | N
             if errs := audit_opening_state_conflict(lock_line, first_shot):
                 opening_conflicts.append({"fragment_index": idx, "issues": errs})
 
+    direction = inspect_dialogue_direction(text)
     doc_issues = audit_document_quality(shot_bodies, frags)
+    doc_issues.extend(direction["hard_errors"])
     for idx, frag in enumerate(frags, 1):
         durations = re.findall(r"(?m)^时长[：:]\s*(\d+)秒[ \t]*\r?$", frag)
         if len(durations) != 1 or not 4 <= int(durations[0]) <= cap:
@@ -868,6 +872,8 @@ def audit_markdown_file(path: Path, facts: dict | None = None, waivers: dict | N
             "recurring_composite_speakers": len(v231["recurring_composite_speakers"]),
             "visual_fact_contradictions": len(fact_issues),
             "dialogue_delivery_coverage_pct": craft["delivery_coverage_pct"],
+            "direction_only_singles": direction["metrics"]["direction_only_singles"],
+            "literal_cue_conflicts": len(direction["hard_errors"]),
         },
         "lock_placeholders_count": len(lock_placeholders),
         "opening_state_conflicts_count": len(opening_conflicts),
@@ -876,6 +882,7 @@ def audit_markdown_file(path: Path, facts: dict | None = None, waivers: dict | N
         "physical_contradictions_count": len(physical_contradictions),
         "time_of_day_mismatches_count": len(tod_mismatches),
         "review_only": {
+            "dialogue_direction_group_count": len(direction["review_candidates"]),
             "dusk_day_scene_reuse_count": len(dusk_reviews),
             "slow_dialogue_shots_count": sr["slow_review_count"],
             "punchline_offscreen_count": len(v231["punchline_offscreen_review"]),
@@ -891,6 +898,7 @@ def audit_markdown_file(path: Path, facts: dict | None = None, waivers: dict | N
         },
         "doc_issues": doc_issues,
         "samples": {
+            "dialogue_direction_groups": direction["review_candidates"][:5],
             "lock_placeholders": lock_placeholders[:5],
             "opening_state_conflicts": opening_conflicts[:5],
             "meta_directive_leaks": meta_leaks[:5],
@@ -922,7 +930,12 @@ def main() -> int:
     parser.add_argument("--cap", type=int, choices=range(4, 31), default=30, help="本项目单段上限，2.0 传 15；按实锁更低上限执行")
     parser.add_argument("--facts", type=Path, help="实图外观表 JSON：{\"角色名状态CH\": {\"absent\": [\"帽\", \"眼镜\"], \"summary\": \"...\"}}")
     parser.add_argument("--waivers", type=Path, help="门禁豁免 JSON：{\"HUMANOID_RECURRING_SPEAKER_ON_COMPOSITE\": \"原因\"}，仅限需补图才能解决的门禁")
+    parser.add_argument("--direction-details", action="store_true", help="输出对白演法硬错、模板与连续短镜的完整复审名单")
     args = parser.parse_args()
+    if args.direction_details:
+        direction = inspect_dialogue_direction(args.markdown.read_text(encoding="utf-8-sig"))
+        print(json.dumps(direction, ensure_ascii=False, indent=2))
+        return int(bool(direction["hard_errors"]))
     facts = json.loads(args.facts.read_text(encoding="utf-8-sig")) if args.facts else None
     result = audit_markdown_file(args.markdown, facts, load_waivers(args.waivers), args.cap)
     print(json.dumps(result, ensure_ascii=False, indent=2))
