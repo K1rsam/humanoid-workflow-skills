@@ -3,7 +3,7 @@ name: ai-director-workflow
 description: 当用户输入“调用导演”时必须使用此整本工作流。按指定阶段处理完整中文或双语短剧剧本，保留逐字真源、Natural Runtime、表演、文字站位锚点、空间道具连续、镜头决策、动作/VFX、跨卡接口和全部QA，以只读SoulInk v28层交付分镜、资产提示词库和集数索引。Humanoid 默认使用文字锚点，站位图按用户当次启用。
 metadata:
   version: 2.35.3
-  humanoid_release: "2.2.3"
+  humanoid_release: "2.2.4"
   status: production
 ---
 
