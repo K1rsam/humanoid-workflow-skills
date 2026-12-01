@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import defaultdict
 import json
 import re
 from pathlib import Path
@@ -94,10 +95,209 @@ PR_DOWNGRADE = re.compile(r"霉斑|霉点|油污|污渍|破损|残破|破洞|锈
 SCENE_PROP_SOFT_DOWNGRADE = re.compile(r"斑驳|简陋|破旧|陈旧|褪色|磨损|粗糙|老旧")
 SKIN_ANCHOR = re.compile(r"白皙|通透|细腻|干净健康|肤色干净|光洁")
 FABRIC_ANCHOR = re.compile(
-    r"毛呢|呢子|花呢|针织|羊毛|灯芯绒|府绸|的确良|真丝|丝绸|仿丝|乔其纱|哔叽|华达呢|皮革|小羊皮|麂皮|棉麻|亚麻|"
-    r"卡其|斜纹|牛仔|涤卡|帆布|精纺|绒面|雪纺|天鹅绒"
+    r"羊绒|山羊绒|毛呢|呢子|花呢|小香风|针织|羊毛|灯芯绒|府绸|的确良|真丝|桑蚕丝|丝绸|仿丝|醋酸|缎面|"
+    r"乔其纱|哔叽|华达呢|皮革|小羊皮|小牛皮|真皮|麂皮|丝光棉|高支棉|高支|棉麻|亚麻|天丝|莫代尔|"
+    r"卡其|斜纹|牛仔|涤卡|帆布|精纺|精梳|绒面|雪纺|丝绒|天鹅绒|蕾丝"
 )
 HAIR_ANCHOR = re.compile(r"发型|辫|卷发|短发|马尾|刘海|盘发|背头|侧分|寸头|发卡|发箍|发圈|波浪|齐肩|内扣")
+# Age and role belong to this state of the subject. Other people in the prompt do not classify it.
+AGE_VALUE = re.compile(r"(\d{1,3})(?:\s*岁?\s*[-–—~～至到]\s*(\d{1,3}))?\s*(?:周岁|岁)?")
+AGE_IN_PROMPT = re.compile(r"(\d{1,3}(?:\s*岁?\s*[-–—~～至到]\s*\d{1,3})?\s*(?:周岁|岁))")
+SUBJECT_AGE = re.compile(r"^(?:本图(?:主体)?|当前(?:角色|状态|母版)|本人|主体|年龄|角色年龄|继承母版|约|年约|时年|现年|年龄为|为|[：:\s])*" + AGE_IN_PROMPT.pattern)
+MINOR_ROLE = re.compile(r"儿童|幼童|女童|男童|童年|幼年|未成年|小女孩|小男孩|小学生|初中生|高中生|中学生|小丫头")
+PROTECTED_ROLE = re.compile(r"大娘|大婶|婶子|大伯娘|阿婆|婆婆|奶奶|老太太|老妇|大妈|丑角|老年|长辈")
+MALE_ROLE = re.compile(r"男主|男配|男性|男青年|男知青|男大学生|男孩|小伙|大叔|大爷|老爷子|汉子|先生|男士|少年")
+PROTECTED_STAGES = {"infant", "baby", "toddler", "child", "minor", "teen", "teenager", "adolescent", "elder", "elderly", "senior",
+                    "婴儿", "幼儿", "童年", "儿童", "少年", "未成年", "中老年", "老年"}
+PROTECTED_PROFILES = {"minor", "elder", "comic", "rural_auntie", "protected_non_glamour"}
+SELECTED = "adult_glamour_female"
+REVEALING_NECKLINE = re.compile(r"低胸|深[Vv]|露乳沟|露事业线|露沟|爆乳|半露酥胸|透视装|性感暴露|超短露脐")
+GLAMOUR_BODY_WORDS = re.compile(
+    r"前凸后翘|大胸|傲人上围|丰满傲人|丰腴傲人|丰盈饱满上围|饱满胸型|丰满胸型|"
+    r"超模大长腿|大长腿模特|模特身材|魔鬼身材|沙漏身材|凹凸沙漏|S型曲线|性感曲线"
+)
+LONG_LEG_ANCHOR = re.compile(r"大长腿|修长双腿|修长美腿|修长腿|模特身材|模特比例|九头身|高挑修长|长腿|高腰线")
+DATED_WARDROBE = re.compile(r"布鞋配(?:洁)?白(?:棉)?袜|老北京布鞋|肥大直筒|宽大直筒裤|男版直筒裤|大妈开衫|灰绿碎花|粗灯芯绒|旧棉布|土色棉袄")
+DRAB_COLOR = re.compile(r"藏青|深炭灰|炭灰|军绿|橄榄绿|深棕|深咖|灰绿|深灰蓝")
+BRIGHT_ELEGANT_COLOR = re.compile(
+    r"象牙白|奶油白|柔白|洁白|米白|浅樱粉|樱花粉|蜜桃|浅粉|灰粉|香槟|浅金|丁香|浅紫|藕荷|"
+    r"晴空|天蓝|冰蓝|浅雾蓝|浅蓝|薄荷|浅绿|鹅黄|奶油黄|浅杏|奶杏|浅驼|浅焦糖|燕麦|珍珠灰|浅米"
+)
+UPGRADED_FABRIC = re.compile(
+    r"羊绒|山羊绒|精纺|羊毛|真丝|桑蚕丝|丝绸|醋酸|缎面|丝光棉|高支|府绸|小香风|花呢|"
+    r"天丝|莫代尔|雪纺|乔其纱|丝绒|天鹅绒|蕾丝|小羊皮|小牛皮|细腻麂皮|针织|精梳"
+)
+BASIC_DATED_FABRIC = re.compile(r"灯芯绒|普通棉布|棉布")
+
+
+NEGATION_GUARD = re.compile(
+    r"严禁|禁止|杜绝|切忌|绝不|排除|移除|避免|去除|没有|零|无|非|不是|"
+    r"不(?:应|要|得|可|含|带|出现|绘制|添加|印|盖|画|穿|显|用|套用)|不$"
+)
+
+
+def age_bounds(age):
+    if type(age) not in (str, int):
+        return None
+    match = AGE_VALUE.fullmatch(str(age).strip())
+    if not match:
+        return None
+    lo = int(match[1])
+    hi = int(match[2] or lo)
+    return (lo, hi) if 0 <= lo <= hi <= 120 else None
+
+
+CONTEXT_RELATIVE = re.compile(r"^(?:的)?(?:妹妹|姐姐|奶奶|婆婆|母亲|女儿|儿子|父亲|弟弟|哥哥)(?:的|给|替|为|在旁|站在|在一旁)")
+CONTEXT_ACTION = re.compile(r"正在|替|陪|给|照顾|探望|看望|照料|送别|身旁|身边|和|与")
+SUBJECT_ROLE = re.compile(r"^(?:本人|主体|当前角色|人物身份|角色身份)(?:为|是|[：: ])*")
+
+
+def subject_evidence(reference, prompt):
+    """Read the current subject's age and role; another person's age is not a casting instruction."""
+    roles = [CONTEXT_ACTION.split(reference.removeprefix("角色-"), maxsplit=1)[0]]
+    ages = []
+    for clause in re.split(r"[，,。；;\r\n]", LITERAL.sub(" ", prompt)):
+        clause = clause.strip()
+        lead = SUBJECT_AGE.match(clause)
+        if lead:
+            age, role = lead[1], clause[lead.end():]
+            if CONTEXT_RELATIVE.match(role):
+                continue
+        else:
+            named = re.match(r"([\u3400-\u9fff·]{1,8})[（(：:\s]?" + AGE_IN_PROMPT.pattern, clause)
+            if named and roles[0].startswith(named[1]):
+                age, role = named[2], clause[named.end():]
+            elif explicit := SUBJECT_ROLE.match(clause):
+                age, role = None, clause[explicit.end():]
+            else:
+                continue
+        if bounds := age_bounds(age):
+            ages.append(bounds)
+        roles.append(CONTEXT_ACTION.split(role, maxsplit=1)[0][:24])
+    return ages, roles
+
+
+def classify_character_figure_tier(reference, prompt, *, figure_profile=None, age=None, age_stage=None,
+                                  figure_profile_reason=None):
+    """Positive styling requires the director's explicit state decision and the subject's structured age."""
+    declared = age_bounds(age)
+    mentioned, roles = subject_evidence(reference, prompt)
+    profile = figure_profile.strip() if isinstance(figure_profile, str) else ""
+    stage = str(age_stage or "").strip().lower()
+    if (profile in PROTECTED_PROFILES or stage in PROTECTED_STAGES
+            or any(MINOR_ROLE.search(role) or PROTECTED_ROLE.search(role) for role in roles)
+            or any(lo < 18 or hi >= 40 for lo, hi in ([declared] if declared else []) + mentioned)):
+        return "protected_non_glamour"
+    if profile == "male" or any(MALE_ROLE.search(role) for role in roles):
+        return "male"
+    if (profile == SELECTED and declared and isinstance(figure_profile_reason, str) and figure_profile_reason.strip()
+            and all(max(lo, declared[0]) <= min(hi, declared[1]) for lo, hi in mentioned)):
+        return SELECTED
+    return "general"
+
+
+def _find_positive_hit(pattern, prompt):
+    for clause in re.split(r"[，,。；;\r\n]", LITERAL.sub(" ", prompt)):
+        for hit in pattern.finditer(clause):
+            before = re.split(r"但是|但|却|而是|改为|改用|同时|另外|随后", clause[:hit.start()])[-1]
+            if not NEGATION_GUARD.search(before):
+                return hit[0]
+    return None
+
+
+# Neutral fit, a tailored waist or long legs alone belong in ordinary costume descriptions too.
+SPECIAL_FIGURE = re.compile(GLAMOUR_BODY_WORDS.pattern
+                            + r"|(?:丰满|丰盈|饱满)(?:挺拔|立体)?的?(?:胸|上围)|(?:胸型|胸线|上围)(?:立体)?(?:丰满|丰盈|饱满)"
+                              r"|[翘挺]臀|臀线(?:挺翘|上翘)|沙漏(?:型|般)?(?:体态|身段|轮廓)|九头身(?:超模|模特)")
+MODEST_FIT = re.compile(r"高领|闭合领口|封闭(?:式)?领口|领口[\u4e00-\u9fff]{0,6}(?:封闭|闭合|端庄|得体)|领扣[\u4e00-\u9fff]{0,4}扣齐|不露沟|不露乳沟")
+BODY_SHAPE = re.compile(r"沙漏|胸腰臀|凹凸|上围|胸型|胸线|胸部轮廓|胸臀")
+WORK_CONTEXT = re.compile(r"保暖|御寒|寒冬|风雪|冬装|防护|狩猎|林场|劳作|劳动|作业|制服|负伤|受伤|落水|裹毯|逃难|丧服|守丧|连戏")
+CONTINUITY = re.compile(r"同一|同套|原套|原衣|原装|连续|接戏|连戏|未换|来不及换|无暇换|仍穿|沿穿|制服|工装")
+
+
+def figure_issues(row, prompt, period_idol):
+    problems = []
+    selected = row.get("figure_profile") == SELECTED
+    declared = age_bounds(row.get("age"))
+    ages, _ = subject_evidence(row["reference"], prompt)
+    if declared and any(max(lo, declared[0]) > min(hi, declared[1]) for lo, hi in ages):
+        problems.append(("CHARACTER_AGE_CONFLICT", "本人送模年龄与当前登记不符，按这一时点的原稿纠正。"))
+    tier = classify_character_figure_tier(row["reference"], prompt, figure_profile=row.get("figure_profile"),
+                                          age=row.get("age"), age_stage=row.get("age_stage"),
+                                          figure_profile_reason=row.get("figure_profile_reason"))
+    linked = any(isinstance(row.get(key), str) and row[key].strip() for key in ("story_character_id", "identity_id"))
+    if selected and (tier != SELECTED or not linked):
+        problems.append(("FIGURE_SELECTION_CONFLICT",
+                         "核对本人当前年龄、阶段、身份 ID 和导演选型依据；冲突时采用自然体态并修正登记。"))
+    if tier != SELECTED and _find_positive_hit(SPECIAL_FIGURE, prompt):
+        problems.append(("INAPPROPRIATE_GLAMOUR_BODY_TARGET",
+                         "此状态未获成年女性专属造型授权；按本人年龄、身份和母版修正实际送模文字。"))
+    if (period_idol or selected) and _find_positive_hit(REVEALING_NECKLINE, prompt):
+        problems.append(("REVEALING_NECKLINE_FORBIDDEN", "修正实际领口与面料描述，采用端庄、不透的衣装。"))
+    if tier == SELECTED:
+        if not ages:
+            problems.append(("FIGURE_AGE_NOT_IN_PROMPT", "在送模提示词写入本人当场年龄或已确认范围，含换装状态。"))
+        for pattern, code, message in (
+            (BODY_SHAPE, "ADULT_FEMALE_CURVE_PROPORTION_MISSING", "补入母版锁定的着装身形与正侧面胸腰臀轮廓。"),
+            (LONG_LEG_ANCHOR, "ADULT_FEMALE_CURVE_PROPORTION_MISSING", "补入与母版一致的修长比例。"),
+            (MODEST_FIT, "MODEST_NECKLINE_MISSING", "写出正式衣装的得体领口或覆盖结构。"),
+        ):
+            if not _find_positive_hit(pattern, prompt):
+                problems.append((code, message))
+        signature = row.get("wardrobe_signature")
+        if period_idol and isinstance(signature, str) and signature:
+            review = (_find_positive_hit(DATED_WARDROBE, signature)
+                      or (_find_positive_hit(DRAB_COLOR, signature) and not _find_positive_hit(BRIGHT_ELEGANT_COLOR, signature))
+                      or (_find_positive_hit(BASIC_DATED_FABRIC, signature) and not _find_positive_hit(UPGRADED_FABRIC, signature)))
+            reason = row.get("state_reason")
+            justified = (isinstance(reason, str) and WORK_CONTEXT.search(reason)
+                         and WORK_CONTEXT.search(str(row.get("wardrobe_occasion") or "") + signature))
+            if review and not justified:
+                problems.append(("WARDROBE_DESIGN_NEEDS_REPAIR",
+                                 "核对该场的主衣装、面料、色块或按剧情填写具体的保暖/制服等依据。"))
+    return problems
+
+
+def wardrobe_issues(batch):
+    """Compare the actual costume phrases for this person, including across standalone queue rows."""
+    groups = defaultdict(list)
+    issues = []
+    for n, row in enumerate(batch, 1):
+        if not isinstance(row, dict) or not isinstance(row.get("reference"), str) or not row["reference"].endswith("CH"):
+            continue
+        if is_single_character(row["reference"], kind=row.get("asset_kind"), board_layout=row.get("board_layout")):
+            person = row.get("story_character_id") or row.get("identity_id")
+            groups[person if isinstance(person, str) and person else ("unlinked", n)].append((n, row))
+    for group in groups.values():
+        used_states = sum(r.get("episodes") != [] for _, r in group)
+        tracked = used_states > 1 or any(r.get("wardrobe_occasion") or r.get("wardrobe_signature") or r.get("figure_profile") == SELECTED
+                      for _, r in group)
+        if not tracked:
+            continue
+        signatures = defaultdict(list)
+        for n, row in group:
+            occasion, signature = row.get("wardrobe_occasion"), row.get("wardrobe_signature")
+            if row.get("episodes") == [] and not (occasion or signature or row.get("figure_profile") == SELECTED):
+                continue  # A parent used only for identity need not invent a costume occasion.
+            if not (isinstance(occasion, str) and occasion.strip() and isinstance(signature, str) and signature.strip()
+                    and isinstance(row.get("prompt"), str) and signature.strip() in row["prompt"]):
+                issues.append(dict(row=n, reference=row["reference"], code="WARDROBE_STATE_NOT_IN_PROMPT",
+                                   detail="逐态写明实际场合和衣装短句，并将该短句用于本行送模提示词。"))
+                continue
+            key = re.sub(r"[\W_]", "", signature)
+            signatures[key].append((n, row, occasion.strip()))
+        for same in signatures.values():
+            if len({occasion for _, _, occasion in same}) <= 1:
+                continue
+            # An established uniform may be carried into another scene in either queue order.
+            unexplained = [(n, row, occasion) for n, row, occasion in same
+                           if not isinstance(row.get("wardrobe_continuity_reason"), str)
+                           or not CONTINUITY.search(row["wardrobe_continuity_reason"])]
+            if len({occasion for _, _, occasion in unexplained}) > 1:
+                for n, row, occasion in unexplained:
+                    issues.append(dict(row=n, reference=row["reference"], code="CROSS_OCCASION_COSTUME_REPEAT",
+                                       detail=f"{occasion}与其他场合复用同套衣装。按场合换装，或登记连续戏/制服依据。"))
+    return issues
 
 
 def classify_bundled_prop(stem: str) -> str:
@@ -201,6 +401,12 @@ def check_batch(batch: object, *, allow_bundled_props: bool = False, aesthetic_p
 
         if reference.endswith("CH"):
             single = is_single_character(reference, kind=row.get("asset_kind"), board_layout=row.get("board_layout"))
+            if not single and (row.get("figure_profile") == SELECTED or _find_positive_hit(SPECIAL_FIGURE, prompt)):
+                issues.append({"row": row_number, "reference": reference, "code": "INAPPROPRIATE_GLAMOUR_BODY_TARGET",
+                               "detail": "专属造型需绑定导演实际选定的单人身份。"})
+            if single:
+                for code, detail in figure_issues(row, prompt, aesthetic_profile == "period_idol"):
+                    issues.append({"row": row_number, "reference": reference, "code": code, "detail": detail})
             if single and aesthetic_profile == "period_idol":
                 missing = [label for label, rx in (("肤色", SKIN_ANCHOR), ("面料", FABRIC_ANCHOR), ("发型", HAIR_ANCHOR)) if not rx.search(prompt)]
                 if missing:
@@ -210,6 +416,10 @@ def check_batch(batch: object, *, allow_bundled_props: bool = False, aesthetic_p
                         "code": "AESTHETIC_ANCHOR_MISSING",
                         "detail": f"人物提示词缺少{'、'.join(missing)}描述（精致年代偶像风要求写清肤色、面料与发型）",
                     })
+
+                if not row.get("state_reason") and _find_positive_hit(DATED_WARDROBE, prompt):
+                    warnings.append({"row": row_number, "reference": reference, "code": "WARDROBE_DATED_STYLE_OR_PALETTE_REVIEW",
+                                     "detail": "按本剧年代、职业与场合复核衣装版型、鞋履和做工。"})
             if single:
                 if inv := FIVE_VIEW_INVERTED.search(prompt):
                     issues.append({
@@ -288,6 +498,7 @@ def check_batch(batch: object, *, allow_bundled_props: bool = False, aesthetic_p
                 issues.append({"row": row_number, "reference": reference, "code": "STORY_ACTION_IN_PROMPT"})
                 break
 
+    issues.extend(wardrobe_issues(batch))
     return {
         "status": "FAIL" if issues else "PASS",
         "checked": len(batch),

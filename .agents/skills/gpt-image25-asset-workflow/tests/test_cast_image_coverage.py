@@ -51,6 +51,17 @@ class CastImageTests(unittest.TestCase):
                 with self.assertRaisesRegex(RecordError, "单人角色图"):
                     self.verify()
 
+    def test_actual_age_matches_director_numeric_age_and_stage(self):
+        self.row.update(age=13, age_stage="minor")
+        for stage in ("13岁", "12–14岁", "child"):
+            with self.subTest(stage=stage):
+                self.binding["age_stage"] = stage
+                self.assertEqual(self.verify()["character_refs_checked"], 1)
+        for stage in ("16岁", "22岁", "adult", "未登记"):
+            with self.subTest(stage=stage), self.assertRaisesRegex(RecordError, "年龄|age_stage"):
+                self.binding["age_stage"] = stage
+                self.verify()
+
     def test_reused_costume_must_match_the_identity_master(self):
         second = dict(self.row, reference="送信员雨衣CH", asset_id="CH08", filename="角色-送信员雨衣.png")
         self.person["refs"].append(second["reference"])

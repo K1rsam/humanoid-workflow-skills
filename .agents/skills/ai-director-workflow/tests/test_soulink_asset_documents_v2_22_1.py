@@ -1,5 +1,7 @@
 import importlib.util
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -34,6 +36,31 @@ VALIDATOR_SPEC.loader.exec_module(VALIDATOR)
 
 
 class SoulinkAssetDocumentTests(unittest.TestCase):
+    def test_humanoid_uses_directors_current_age_and_outfit_verbatim(self):
+        ref = "值班员童年运动会CH"
+        text = ("单人人物标准五视图，左一正面、左二90度纯侧面均从锁骨处裁切，头部、下巴与颈部不入画；"
+                "左三完整背面头顶留白；右侧上下两格头像。13岁，短发，蓝白校服短外套搭配运动鞋。")
+        cast = {"identities": [{"id": "clerk", "refs": [ref]}]}
+        registered = {"asset_id": "A1", "reference_tag": ref, "asset_kind": "character", "story_character_id": "clerk",
+                      "identity_id": "child", "age": 13, "age_stage": "teen", "figure_profile": "general",
+                      "wardrobe_occasion": "校园运动会", "wardrobe_signature": "蓝白校服短外套搭配运动鞋",
+                      "prompt": text}
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            (state / "asset_context.json").write_text(json.dumps({"assets": [registered]}), encoding="utf-8")
+            rows = MODULE.director_character_rows(state, cast, {})
+            self.assertEqual((13, "clerk", text), (rows[0]["age"],rows[0]["story_character_id"],rows[0]["prompt"]))
+            scene = {"scene": {"location":"操场", "cast":["值班员"], "cast_assets":[ref[:-2]]}}
+            approved = {row["reference"]: row["prompt"] for row in rows}
+            rendered = MODULE.build_asset_generation_prompts([scene], {}, {}, {}, approved)
+            self.assertEqual(rendered["人物"][ref[:-2]], text)
+            with self.assertRaisesRegex(ValueError, "已审人物设计"):
+                MODULE.build_asset_generation_prompts([scene], {}, {}, {}, {})
+            (state / "base_image_prompt_batch.json").write_text(
+                json.dumps([{"reference":ref, "prompt":text.replace("13岁","28岁")}]), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "03 登记"):
+                MODULE.director_character_rows(state, cast, {})
+
     def fixture(self):
         return [
             {

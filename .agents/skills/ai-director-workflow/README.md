@@ -1,4 +1,4 @@
-# AI导演 Codex × Seedance 工作流 V2.34.0
+# AI导演 Codex × Seedance 工作流 V2.35.1
 
 本文件记录原包演进。在 Humanoid 项目执行时读 [当前入口](SKILL.md#humanoid-项目交付)。正式镜长可保留小数秒，默认用文字锚点；用户当次启用才进入站位图路径。
 

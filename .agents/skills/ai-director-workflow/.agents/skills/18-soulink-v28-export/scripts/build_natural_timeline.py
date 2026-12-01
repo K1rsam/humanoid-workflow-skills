@@ -350,11 +350,60 @@ def asset_style_prefix(visual_bible: dict, project_config: dict, category: str) 
     return "沿已定媒介与本剧画风，保持主体结构、比例、固有色及材质层次"
 
 
+def director_character_rows(state: Path, cast: dict, config: dict) -> list[dict]:
+    """Resolve Stage 03 design and use the same dispatch checks as the receiving computer."""
+    if not any(person.get("refs") for person in cast["identities"]):
+        return []
+    skills = Path(__file__).resolve().parents[5]
+    sys.path.insert(0, str(skills / "humanoid-one-click" / "scripts"))
+    sys.path.insert(0, str(skills / "gpt-image25-asset-workflow" / "scripts"))
+    try:
+        from character_design import resolve_character_designs
+        from check_base_image_prompts import check_batch
+    except ModuleNotFoundError as exc:
+        if exc.name not in {"character_design", "check_base_image_prompts"}:
+            raise
+        raise ValueError("当前导演缺同版人物文字校验器。请就地补全同一 Release 的三个 Skill，再继续文字编译。") from exc
+    finally:
+        del sys.path[:2]
+    registry_path = state / "asset_context.json"
+    registry = json.loads(registry_path.read_text(encoding="utf-8-sig")) if registry_path.is_file() else None
+    batch_path = state / "base_image_prompt_batch.json"
+    if batch_path.is_file():
+        batch = json.loads(batch_path.read_text(encoding="utf-8-sig"))
+        if not isinstance(batch, list) or not all(isinstance(row, dict) for row in batch):
+            raise ValueError("生图队列必须是资产行列表，请复核 03 的实际送模批次")
+        rows = [row for row in batch if str(row.get("reference", "")).endswith("CH")]
+    elif registry is not None:
+        rows = [{**row, "reference": row["reference_tag"]} for row in registry["assets"]
+                if str(row.get("reference_tag", "")).endswith("CH")]
+    else:
+        raise ValueError("缺少 03 的人物造型登记或送模批次，请补当前状态的人物卡")
+    if registry is not None:
+        authored = {row["reference_tag"]: row for row in registry["assets"] if "reference_tag" in row}
+        for row in rows:
+            original = authored.get(row["reference"])
+            if not original or (original.get("prompt") and original["prompt"] != row.get("prompt")):
+                raise ValueError(f"{row['reference']} 的 03 登记与待送模提示词不符，请同步实际审核文本")
+            for key in ("asset_kind", "board_layout", "state_reason"):
+                if key in original:
+                    row.setdefault(key, original[key])
+    references = [row["reference"] for row in rows]
+    if len(set(references)) != len(references):
+        raise ValueError("同一 CH 在本次送模队列出现多次，请分别核对状态和提示词")
+    rows = resolve_character_designs(rows, registry=registry, cast=cast)
+    check = check_batch(rows, aesthetic_profile=config.get("image_aesthetic_profile", "project"))
+    if check["status"] != "PASS":
+        raise ValueError("03 人物送模提示词待返修：" + json.dumps(check["issues"][:8], ensure_ascii=False))
+    return rows
+
+
 def build_asset_generation_prompts(
     compiled_scenes: list[dict],
     atoms_by_uid: dict[str, dict],
     visual_bible: dict,
     project_config: dict,
+    director_characters: dict[str, str] | None = None,
 ) -> dict[str, dict[str, str]]:
     """Create one evidence-led generation prompt for every authoritative asset."""
     prompts: dict[str, dict[str, str]] = {"人物": {}, "场景": {}, "道具": {}}
@@ -383,6 +432,12 @@ def build_asset_generation_prompts(
         ]
 
     for asset, rows in character_scenes.items():
+        if director_characters is not None:
+            ref = asset.removeprefix("角色-") + "CH"
+            if ref not in director_characters:
+                raise ValueError(f"{ref} 缺少导演已审人物设计，请核对状态和实际送模队列")
+            prompts["人物"][asset] = director_characters[ref]
+            continue
         bases = unique([base for _scene, base in rows])
         all_texts = [text for scene, _base in rows for text in scene_action_texts(scene)]
         texts = [text for text in all_texts if any(base and base in text for base in bases)] or all_texts
@@ -1518,18 +1573,19 @@ def main() -> int:
         project_display_title(args.project, project_config),
         humanoid=bool(project_config.get("humanoid_shot_binding_required")),
     )
-    asset_generation_prompts = build_asset_generation_prompts(
-        compiled_scenes, atoms_by_uid, visual_bible, project_config
-    )
+    director_characters = None
     if project_config.get("humanoid_shot_binding_required"):
         ledger_path = state / "cast_coverage.json"
         if not ledger_path.is_file():
             raise ValueError("缺少 state/cast_coverage.json。回到 01/03/11 按原稿与选镜计划登记人物，再输出三份文字。")
         ledger = json.loads(ledger_path.read_text(encoding="utf-8-sig"))
         source = Path(project_config["source_file"])
-        projected = [{"reference": name.removeprefix("角色-") + "CH"}
-                     for name in asset_generation_prompts["人物"]]
-        validate_cast_coverage(ledger, output_text, projected, ledger.get("source_sha256"), source_path=source)
+        rows = director_character_rows(state, ledger, project_config)
+        validate_cast_coverage(ledger, output_text, rows, ledger.get("source_sha256"), source_path=source)
+        director_characters = {row["reference"]: row["prompt"] for row in rows}
+    asset_generation_prompts = build_asset_generation_prompts(
+        compiled_scenes, atoms_by_uid, visual_bible, project_config, director_characters
+    )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(output_text, encoding="utf-8", newline="\n")
 

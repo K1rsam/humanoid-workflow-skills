@@ -8,7 +8,7 @@ metadata:
 
 # Skill 03（V2.28合并：视觉圣经 + 04 场景资产语境）
 
-按[原文人物台账](../../../references/cast-coverage.md)为逐场可辨认的人定身份母版、所需状态及对应 CH。核对独立说话、动作、反应及跨片重现的无名小人物；确定合板时写清每个需要辨认的成员席位。
+按[原文人物台账](../../../references/cast-coverage.md)为每个实际出镜的身份与状态设计 CH。先锁本人当前年龄，再按[导演服装与当前年龄](../../../references/cast-coverage.md#导演服装与当前年龄)填资产登记及同版实际送模批次。导演明确选定且成年证据成立的漂亮女性才采用该造型，详情见[精致年代偶像风规范](../../../../gpt-image25-asset-workflow/references/humanoid_beauty_v17.md)。其他角色按本人自然体态；面料做工、色彩和款式按年代、季节、场合、经济条件和剧本动作改善。同人跨场保留可辨认的脸和身形，换装具体改到衣物，纯连续状态沿用原因写回本条。
 
 本阶段由V2.27的Skill03与Skill04合并而成，同一回合产出`visual_bible.json`、`02_全剧视觉圣经.md`、`asset_context.json`、每集`00_本集资产清单.md`。先完整读取`references/lighting_material_v21.md`（本包唯一光影与质感现行规则）。
 

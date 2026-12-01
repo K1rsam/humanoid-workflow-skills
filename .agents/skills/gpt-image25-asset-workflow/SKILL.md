@@ -2,11 +2,11 @@
 name: gpt-image25-asset-workflow
 description: 接收本机或外机已锁定的导演文字包，按已确认风格和路线复用、生成、实审与返修引用图片。也响应独立“调用剧本生图”、单资产制作或修图。人物默认 Codex 原生 ImageGen，场景、道具可选即梦，站位图仅在本次启用时制作。
 metadata:
-  version: 2.8.0
-  humanoid_release: "2.1.0"
+  version: 2.9.1
+  humanoid_release: "2.2.1"
 ---
 
-# GPT_IMAGE25_ASSET_WORKFLOW V2.8.0
+# GPT_IMAGE25_ASSET_WORKFLOW V2.9.1
 
 ## Humanoid 项目出图
 
@@ -16,7 +16,11 @@ metadata:
 
 公开包随附参考图的文字观察和版式规则。实际用图时，先查当前技能目录。收到更新回执时，也从 `local_skills_root/gpt-image25-asset-workflow` 下的同一相对路径找本机原图。可选原图缺失时，按本剧已确认视觉资料和文字规范继续生产，按实际实图证据记录对照结果。
 
-角色、基础场景与独立道具在发给模型前，按 [生图入队前](../humanoid-one-click/references/image-rules.md#生图入队前) 编制提示词并用 [批次检查脚本](scripts/check_base_image_prompts.py) 全三库核对实际提交文本（自动拦截剧情原文/动作泄漏、模板空壳占位词、单人五视图左右写反及漏写左两栏无头裁切、**所有独立手持/不同人双物道具捆绑**、以及正向要求违禁红章/敏感国徽五角星章）。独立调用、接续外机三库和返修同样使用本规则。
+角色、基础场景与独立道具在发给模型前，按 [生图入队前](../humanoid-one-click/references/image-rules.md#生图入队前) 编制提示词并用 [批次检查脚本](scripts/check_base_image_prompts.py) 全三库核对实际提交文本（自动拦截剧情原文/动作泄漏、模板空壳占位词、单人五视图左右写反及漏写左两栏无头裁切、**所有独立手持/不同人双物道具捆绑**、正向要求违禁红章/敏感国徽五角星章、正向要求低胸露沟暴露、以及对儿童/年长/乡村大妈/农村丑角误写性感曲线词；并核对导演明确选定且本人年龄已确认的造型、逐态衣橱与实际送模提示词）。独立调用、接续外机三库和返修同样使用本规则。
+
+接收人物任务时按本人当前状态核对 `story_character_id`、`identity_id`、`age` / `age_stage`。仅当导演带入 `figure_profile=adult_glamour_female` 和该状态的 `figure_profile_reason`，并符合已定年龄范围，才使用对应造型。将本人当前年龄或已确认范围写进实际送模正文，每个换装状态均保留。普通职业、年龄不清、单凭“漂亮”或他人的年龄一律采用本人自然体态。明确选型与年龄冲突时回查原稿，先纠正导演台账和实际提示词再复核。
+
+同人按 `wardrobe_occasion` 并排检查状态，将 `wardrobe_signature` 写成实际送模的一段衣装短句，含主单品、版型、面料及色块；跨场仍需穿同套时在 `wardrobe_continuity_reason` 写明具体连续动作或制服依据。按批次检查返回的资产键和具体错误在同一工作区重写相应任务，重跑校验直至通过，再送图。普通审美提示随首批实图复核；已经在途的任务沿用原回执。
 
 阅读 [Humanoid 图片规范](../humanoid-one-click/references/image-rules.md)。随 [一键工作流](../humanoid-one-click/SKILL.md#开工选项) 执行时，直接消费开工锁定的媒介、审美、参考用途、复用范围和选择授权，沿用同一版视觉圣经，将其写入资产清单的 `style` 与实际提交提示词。单独调用按本技能的项目接入确定媒介与风格。基础图统一用 16:9 横屏，按所定视觉和图像排除项逐图实审；同一高频场景兼有日戏与夜/傍晚戏时，优先以已过审日景走 `i2i` 锁家具门窗拓扑生成夜景/傍晚状态。
 

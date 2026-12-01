@@ -45,10 +45,14 @@ class CastInputs:
     original: Path | None
     ledger_sha256: str
     queue_sha256: str
+    registry: Path | None
+    aesthetic_profile: str
 
 
 def load_skill_module(relative_path: str):
     path = SKILLS / relative_path
+    if str(path.parent) not in sys.path:
+        sys.path.insert(0, str(path.parent))
     spec = importlib.util.spec_from_file_location(path.stem, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -214,8 +218,11 @@ def read_cast_inputs(args, config, records) -> CastInputs:
     if not isinstance(source_sha, str) or not re.fullmatch(r"[0-9a-f]{64}", source_sha):
         raise ValueError("人物覆盖待补：传入冻结包的 --project-config 或用 --original 指定原剧本")
     ledger_data, queue_data = ledger_path.read_bytes(), queue_path.read_bytes()
+    registry = next((path for path in (ledger_path.with_name("asset_context.json"),
+                                       queue_path.with_name("asset_context.json")) if path.is_file()), None)
     return CastInputs(json.loads(ledger_data.decode("utf-8-sig")), json.loads(queue_data.decode("utf-8-sig")),
-                      source_sha, original, transaction.digest(ledger_data), transaction.digest(queue_data))
+                      source_sha, original, transaction.digest(ledger_data), transaction.digest(queue_data),
+                      registry, config.get("image_aesthetic_profile", "project"))
 
 
 def check_frozen_cast_inputs(source_path: Path, source_bytes: bytes, cast: CastInputs) -> str | None:
@@ -343,9 +350,16 @@ def main() -> int:
         sys.path.insert(0, str(SKILLS / "ai-director-workflow" / "scripts"))
         from cast_coverage import validate_cast_coverage
         coverage = validate_cast_coverage(cast.ledger, markdown, cast.queue, cast.source_sha256, source_path=cast.original)
+        design_queue = cast.queue
+        if packet_sha is None:
+            import text_handoff as handoff
+            uses = handoff.collect_usage(handoff.episode_parts(source.decode("utf-8-sig")))
+            design_queue = handoff.queue_rows(cast.queue, records.load(cast.registry) if cast.registry else None,
+                                              uses, cast=cast.ledger)
+            handoff.check_prompt_batch(design_queue, {"image_aesthetic_profile": cast.aesthetic_profile})
         manifest = records.load(args.manifest)
         images = index_approved_images(manifest, args.manifest.parent, layout_report, records)
-        cast_images = records.validate_cast_images(manifest, cast.ledger, cast.queue, require_approved=True)
+        cast_images = records.validate_cast_images(manifest, cast.ledger, design_queue, require_approved=True)
         selected = collect_referenced_images(references, images)
         md_name = f"{title}_全剧提示词_最终版.md"
         md_bytes = markdown.encode("utf-8")

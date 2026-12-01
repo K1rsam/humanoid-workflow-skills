@@ -13,6 +13,8 @@ import json
 import re
 import sys
 
+from check_base_image_prompts import age_bounds
+
 VERSION = '2.0.0'
 CHECKS = ('script_fidelity', 'project_aesthetics', 'cast_distinction',
           'identity_consistency', 'costume_design', 'costume_structure',
@@ -189,6 +191,37 @@ def include_cast_parents(batch, identities, uses):
                 inferred.setdefault(parent, set()).update(uses.get(ref, ()))
 
 
+# These are routing bands for checking an explicit numeric age. Precise ages always take precedence.
+AGE_BANDS = {
+    "infant": (0, 2), "婴儿": (0, 2), "toddler": (1, 5), "幼儿": (1, 6),
+    "minor": (0, 17), "child": (0, 17), "未成年": (0, 17), "儿童": (0, 17), "童年": (0, 17),
+    "teen": (10, 17), "teenager": (10, 17), "adolescent": (10, 17), "少年": (10, 17),
+    "adult": (18, 120), "成年": (18, 120), "young_adult": (18, 39), "青年": (18, 39),
+    "elder": (60, 120), "elderly": (60, 120), "senior": (60, 120), "老年": (60, 120),
+}
+
+
+def stage_bounds(stage):
+    numeric = age_bounds(stage)
+    return numeric or AGE_BANDS.get(str(stage).strip().lower())
+
+
+def verify_cast_age(row, binding, ref):
+    actual = stage_bounds(binding['age_stage'])
+    declared = row.get('age_stage')
+    expected = stage_bounds(declared)
+    # A numeric interval permits an age inside it; disjoint ages never match.
+    def overlaps(bounds):
+        return actual is not None and max(bounds[0], actual[0]) <= min(bounds[1], actual[1])
+
+    if declared:
+        numeric_stage = age_bounds(declared) or age_bounds(binding['age_stage'])
+        match = expected and (overlaps(expected) if numeric_stage else expected == actual)
+        require(declared == binding['age_stage'] or match, f'采用图与签收的 age_stage 不一致 {ref}')
+    if age := age_bounds(row.get('age')):
+        require(overlaps(age), f'采用图年龄与导演当前年龄不一致 {ref} / {row["age"]} / {binding["age_stage"]}')
+
+
 def validate_cast_images(manifest, cast_coverage, queue, *, require_approved=True):
     """Join verified shot identities to the V2 manifest (itself checked by validate_manifest)."""
     identities = unique_rows(cast_coverage['identities'], 'id', '导演故事角色')
@@ -241,9 +274,9 @@ def validate_cast_images(manifest, cast_coverage, queue, *, require_approved=Tru
         require(char['story_character_id'] == person and
                 (not row.get('story_character_id') or row['story_character_id'] == person),
                 f'角色图登记到了其他故事人物 {ref} / {person}')
-        for field in ('identity_id', 'age_stage'):
-            require(not row.get(field) or row[field] == binding[field],
-                    f'采用图与签收的 {field} 不一致 {ref}')
+        require(not row.get('identity_id') or row['identity_id'] == binding['identity_id'],
+                f'采用图与签收的 identity_id 不一致 {ref}')
+        verify_cast_age(row, binding, ref)
         key = (person, binding['age_stage'])
         prior = same_age.setdefault(key, char)
         if prior['identity_id'] != char['identity_id']:

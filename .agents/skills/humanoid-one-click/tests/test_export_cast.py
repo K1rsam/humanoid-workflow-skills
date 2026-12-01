@@ -72,6 +72,16 @@ class CastExport(unittest.TestCase):
         self.assertIn("已冻结文字包", result["error"])
         self.assertFalse(self.out.exists())
 
+    def test_direct_verify_and_publish_both_block_unreviewed_design(self):
+        rows=self.f.rows
+        rows[0].pop("age_stage")
+        self.f.file("rows.json",rows)
+        for flags in (("--verify-only",), ()):
+            code, result = self.raw(*flags)
+            self.assertNotEqual(code, 0)
+            self.assertRegex(result["error"], "掌柜冬装CH.*年龄")
+        self.assertFalse(self.out.exists())
+
     def test_registered_draft_from_another_project_does_not_cover_visible_person(self):
         examples = SCRIPT.parents[2] / "gpt-image25-asset-workflow" / "examples"
         self.manifest.write_bytes((examples / "example_asset_manifest.json").read_bytes())

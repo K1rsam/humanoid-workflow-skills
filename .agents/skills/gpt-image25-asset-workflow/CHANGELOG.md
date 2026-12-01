@@ -1,3 +1,15 @@
+# V2.9.1（Humanoid V2.2.1，2026-12-01）
+
+- 专属造型须有导演明确选型、本人年龄和身份依据。普通职业、亲属称谓和审美词不触发。逐场换装与实际提示词一致，实审核对本人和年龄。
+
+# V2.9.0 — 2026-11-30（Humanoid V2.2.0）
+
+- 升级 `references/humanoid_beauty_v17.md`、`character_aesthetics.md`、`modules/08_costume_engine.md`、`character-aesthetic-library/guide.md` 与 `character_asset_prompt_template.md`：
+  - 新增体态比例分层：仅针对漂亮成年女性明确高挑大长腿模特比例＋前凸后翘饱满胸型/细腰/翘臀（正面与 90° 纯侧面立体呈现）且强制衣领端庄不露沟，严禁套用于儿童/未成年、年长者、乡村大妈与农村丑角；
+  - 服装剪裁与面料整体提档（告别动辄全员粗灯芯绒、旧棉布、宽直筒男版裤与布鞋配白袜），男女色盘分离，漂亮成年女性优先明亮清雅显白高级色（仍严禁正红）；
+  - 审图返修标准新增扁平直筒/低胸露沟/错套性感身材/款式颜色老土返修红线。
+- 升级 `scripts/check_base_image_prompts.py`（`period_idol` 模式）：新增角色分层自动识别与可选 `figure_profile` 字段，硬拦截低胸/露沟暴露（`REVEALING_NECKLINE_FORBIDDEN`）及对儿童/年长/乡村大妈/农村丑角误写性感曲线词（`INAPPROPRIATE_GLAMOUR_BODY_TARGET`），并对漂亮成年女性缺失曲线长腿比例或落入老土面料/暗色死循环发出提醒。
+
 # V2.8.0（Humanoid V2.1.0）
 
 以文字包的人物出镜记录检查应制身份、已有状态图、合板成员与实际采用图。

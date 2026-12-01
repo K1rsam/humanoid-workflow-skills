@@ -9,6 +9,7 @@ from pathlib import Path, PureWindowsPath
 import re
 import sys
 from delivery_transaction import locked, plain, write_json
+from character_design import DESIGN_FIELDS, resolve_character_designs
 
 SCRIPTS = Path(__file__).resolve().parent
 SKILLS = SCRIPTS.parents[1]
@@ -21,7 +22,8 @@ from cast_coverage import validate_cast_coverage
 from shot_timing import project_segment_cap
 
 LEGACY_SCHEMA = "humanoid-text-handoff/v1"
-SCHEMA = "humanoid-text-handoff/v2"
+CAST_SCHEMA = "humanoid-text-handoff/v2"
+SCHEMA = "humanoid-text-handoff/v3"
 CAST = "state/cast_coverage.json"
 MD, PROMPTS, INDEX = "分镜.md", "三库生图提示词.md", "资产集数索引.md"
 QUEUE, CONFIG, PLAN = "state/base_image_prompt_batch.json", "state/project_config.json", "state/layout_plan.json"
@@ -205,7 +207,7 @@ def collect_usage(parts):
     return uses
 
 
-def queue_rows(batch, registry, uses):
+def queue_rows(batch, registry, uses, *, cast=None, resolve_design=True):
     require(isinstance(batch, list) and batch and all(isinstance(row, dict) for row in batch), "生图批次为空或格式错误")
     records = {}
     if registry is not None:
@@ -213,6 +215,8 @@ def queue_rows(batch, registry, uses):
             ref = row["reference_tag"]
             require(ref not in records, f"资产登记重复 {ref}")
             records[ref] = row
+    if resolve_design:
+        batch = resolve_character_designs(batch, registry, cast)
     ordered = {}
     ids = {}
     for row in batch:
@@ -236,7 +240,8 @@ def queue_rows(batch, registry, uses):
         legacy_independent = meta.get("asset_kind") == "prop" and meta.get("mode") == "t2i"
         require("depends_on" in data or "parent_asset_id" in data or legacy_independent,
                 f"{ref} 缺少依赖记录，独立母版填 depends_on: []")
-        ordered[ref] = {k: data[k] for k in QUEUE_FIELDS if k in data}
+        portable_fields = (*QUEUE_FIELDS, *DESIGN_FIELDS) if resolve_design else QUEUE_FIELDS
+        ordered[ref] = {k: data[k] for k in portable_fields if k in data}
         ordered[ref].update(reference=ref, filename=filename, asset_id=ident, prompt=prompt,
                             depends_on=data.get("depends_on", []), parent=data.get("parent_asset_id"))
         ids[ident] = ref
@@ -298,6 +303,21 @@ def describe(queue):
     return assets, "\n".join(prompts_md).encode(), "\n".join(index).encode()
 
 
+def check_prompt_batch(queue, config):
+    for row in queue:
+        ref = row["reference"]
+        if not ref.endswith("CH") or not prompts.is_single_character(
+                ref, kind=row.get("asset_kind"), board_layout=row.get("board_layout")):
+            continue
+        require(row.get("age") not in (None, "") or row.get("age_stage"),
+                f"{ref} 缺当前状态的年龄或年龄阶段。查导演登记；原稿未明确可显式登记 age_stage=unknown。")
+    report = prompts.check_batch(queue, aesthetic_profile=config["image_aesthetic_profile"])
+    if report["status"] != "PASS":
+        raise ValueError("生图提示词待定向返修，按行更新导演登记与送模稿后复检：" +
+                         json.dumps(report["issues"], ensure_ascii=False))
+    return report
+
+
 def check_files(folder, expected_hash=None, *, allow_legacy=False):
     # Only follow the fixed package layout. The receiving computer never opens paths from project metadata.
     manifest = folder / MANIFEST
@@ -308,7 +328,8 @@ def check_files(folder, expected_hash=None, *, allow_legacy=False):
     info=load(manifest)
     legacy = info["schema"] == LEGACY_SCHEMA
     require(not legacy or allow_legacy, "旧文字包缺少原剧本逐镜人物核对。请从原稿补齐 cast_coverage.json，复审后以原包回执重新冻结。")
-    require(info["schema"] in (SCHEMA, LEGACY_SCHEMA) and info["state"]=="TEXT_READY" and info["image_status"]=="PENDING",
+    previous = info["schema"] == CAST_SCHEMA
+    require(info["schema"] in (SCHEMA, CAST_SCHEMA, LEGACY_SCHEMA) and info["state"]=="TEXT_READY" and info["image_status"]=="PENDING",
             "不是可接续的文字包")
     base={MD,PROMPTS,INDEX,QUEUE,CONFIG}
     if not legacy:
@@ -336,8 +357,11 @@ def check_files(folder, expected_hash=None, *, allow_legacy=False):
     require(episodes(config["episodes"])==sorted(parts), "包内范围不符")
     require(lock_config(config, {}, src["sha256"], parts)==config, "包内开工配置缺失或冲突")
     portable(config)
-    checked_queue=queue_rows(queue,None,collect_usage(parts))
     cast = None if legacy else load(folder/CAST)
+    needs_design = previous and any(row["reference"].endswith("CH") and prompts.is_single_character(
+        row["reference"], kind=row.get("asset_kind"), board_layout=row.get("board_layout")) for row in queue)
+    require(allow_legacy or not needs_design, "旧 V2 文字包缺少角色年龄、造型选择与场合交接证据；从原导演登记补全，以原包回执重新冻结再制图。")
+    checked_queue=queue_rows(queue,None,collect_usage(parts),cast=cast,resolve_design=not (previous or legacy))
     if not legacy:
         validate_cast_coverage(cast, storyboard, checked_queue, src["sha256"])
     check_external_refs(config, queue)
@@ -354,9 +378,14 @@ def check_files(folder, expected_hash=None, *, allow_legacy=False):
     checks = {"director":"PASS","prompts":"PASS","independent_review":"PASS"}
     if not legacy:
         checks["cast_coverage"] = "PASS"
+    if not (previous or legacy):
+        checks["character_design"] = "PASS"
+    if not (legacy or needs_design):
+        check_prompt_batch(checked_queue,config)
     require(info["checks"] == checks,
             "文字验收未完成")
-    return {"schema":info["schema"],"state":"LEGACY_CAST_UNVERIFIED" if legacy else "TEXT_READY","image_status":"PENDING","sha256":digest(raw),
+    state = "LEGACY_CAST_UNVERIFIED" if legacy else "LEGACY_DESIGN_UNVERIFIED" if needs_design else "TEXT_READY"
+    return {"schema":info["schema"],"state":state,"image_status":"PENDING","sha256":digest(raw),
             "episodes":len(parts),"base_assets":len(queue),"batch":QUEUE,"config":CONFIG}
 
 
@@ -402,7 +431,11 @@ def build(args, folder):
         payload[PLAN]=packed(plan)
     else:
         require(config["layout_workflow"]=="TEXT_ANCHOR", "已启用站位图，须提供导演完成的按需计划（可为零张）")
-    queue=queue_rows(load(args.batch), load(args.registry) if args.registry else None,uses)
+    registry = args.registry
+    if registry is None:
+        registry = next((p for p in (args.config.with_name("asset_context.json"), args.batch.with_name("asset_context.json"))
+                         if p.is_file()), None)
+    queue=queue_rows(load(args.batch),load(registry) if registry else None,uses,cast=cast)
     validate_cast_coverage(cast, text, queue, source_hash, source_path=args.source)
     payload[CAST] = packed(cast)
     check_external_refs(config, queue)
@@ -411,8 +444,7 @@ def build(args, folder):
     (folder/MD).write_bytes(body)
     stats=quality.audit_markdown_file(folder/MD, cap=config["effective_card_cap"])
     require(stats["status"]=="PASS", "分镜文字审核失败 "+str(stats.get("doc_issues",[])[:4])+" "+str({k:v for k,v in stats.items() if k.endswith("_count") and v}))
-    prompt_check=prompts.check_batch(queue, aesthetic_profile=config["image_aesthetic_profile"])
-    require(prompt_check["status"]=="PASS","生图提示词未通过 "+str(prompt_check.get("issues",[])[:5]))
+    check_prompt_batch(queue,config)
     assets,pm,ix=describe(queue)
     payload.update({PROMPTS:pm,INDEX:ix,QUEUE:packed(queue)})
     for name,data in payload.items():
@@ -421,7 +453,7 @@ def build(args, folder):
         (folder/name).parent.mkdir(exist_ok=True)
         (folder/name).write_bytes(data)
     info={"schema":SCHEMA,"state":"TEXT_READY","image_status":"PENDING","source":{"name":args.source.name,"sha256":source_hash},
-          "checks":{"director":"PASS","prompts":"PASS","independent_review":"PASS","cast_coverage":"PASS"},"reviews":reviews,
+          "checks":{"director":"PASS","prompts":"PASS","independent_review":"PASS","cast_coverage":"PASS","character_design":"PASS"},"reviews":reviews,
           "assets":assets, "files":{name:digest(data) for name,data in payload.items()}}
     (folder/MANIFEST).write_bytes(packed(info))
     return check_files(folder)

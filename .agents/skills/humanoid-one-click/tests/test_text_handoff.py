@@ -48,9 +48,9 @@ class TestHandoff(unittest.TestCase):
                          asset_aspect_ratio="16:9",episodes=[1],aesthetic_direction="市井冬日写实",
                          reference_purpose="无外部素材",image_aesthetic_profile="project"))
         self.rows=[
-            dict(asset_id="C2",reference="掌柜冬装CH",depends_on=["掌柜母版CH"],prompt="身形敦实，棉袄，五官随已确认母版。"),
+            dict(asset_id="C2",reference="掌柜冬装CH",age_stage="adult",depends_on=["掌柜母版CH"],prompt="身形敦实，棉袄，五官随已确认母版。"),
             dict(asset_id="S1",reference="柜台日间SC",depends_on=[],prompt="街边店铺的固定柜台，右侧木窗照入晨光。"),
-            dict(asset_id="C1",reference="掌柜母版CH",depends_on=[],prompt="掌柜，银灰短发，面部轮廓方正。"),
+            dict(asset_id="C1",reference="掌柜母版CH",age_stage="adult",depends_on=[],prompt="掌柜，银灰短发，面部轮廓方正。"),
         ]
         self.batch=file("rows.json",self.rows)
         self.coverage=dict(schema="humanoid-cast/v1",source_sha256=handoff.digest(self.source.read_bytes()),
@@ -180,7 +180,7 @@ class TestHandoff(unittest.TestCase):
         handoff.freeze(self.args)
         out=self.args.output
         old=handoff.load(out/handoff.MANIFEST)
-        del old["files"][handoff.CAST],old["checks"]["cast_coverage"]
+        del old["files"][handoff.CAST],old["checks"]["cast_coverage"],old["checks"]["character_design"]
         (out/handoff.CAST).unlink()
         old["schema"]=handoff.LEGACY_SCHEMA
         (out/handoff.MANIFEST).write_bytes(handoff.packed(old))
@@ -242,6 +242,87 @@ class TestHandoff(unittest.TestCase):
         self.file("config.json",{**handoff.load(self.config),"reference_assets":[
             {"id":"leader","sha256":"a"*64,"purpose":"外形与年龄参照"}]})
         self.assertEqual(handoff.freeze(self.args)["base_assets"],3)
+
+    def test_registry_design_survives_portable_freeze_and_cannot_be_overridden(self):
+        reg=[dict(reference_tag=r["reference"],asset_id=r["asset_id"]) for r in self.rows]
+        for entry in (reg[0],reg[2]):
+            entry.update(identity_id="face-a",story_character_id="keeper",age=32,figure_profile="general")
+        reg[0].update(wardrobe_occasion="冬日值班",wardrobe_signature="棉袄")
+        registry=self.file("asset_context.json",{"assets":reg})
+        frozen=handoff.freeze(self.args)
+        queue=handoff.load(self.args.output/handoff.QUEUE)
+        current=next(r for r in queue if r["reference"]=="掌柜冬装CH")
+        for field in ("age","identity_id","story_character_id","figure_profile","wardrobe_signature","wardrobe_occasion"):
+            self.assertEqual(current[field],reg[0][field])
+        self.file("rows.json",[{**self.rows[0],"age":13},*self.rows[1:]])
+        with self.assertRaisesRegex(ValueError,"age"):
+            handoff.freeze(self.args)
+        registry.unlink()
+        self.source.unlink()
+        self.assertEqual(handoff.check_files(self.args.output),frozen)
+
+    def test_age_follows_explicit_same_age_parent_and_never_crosses_age_change(self):
+        parent={"reference":"小韩工作服CH","age":25,"story_character_id":"han","identity_id":"face",
+                "figure_profile":"adult_glamour_female","figure_profile_reason":"导演的成年造型决定"}
+        outfit={"reference":"小韩晚宴CH","story_character_id":"han","identity_id":"face","same_age_as":parent["reference"],
+                "depends_on":[parent["reference"]]}
+        younger={"reference":"小韩往事CH","age":13,"story_character_id":"han","identity_id":"teenface",
+                 "depends_on":[parent["reference"]]}
+        rows=handoff.resolve_character_designs([outfit,younger,parent])
+        self.assertEqual((rows[0]["age"],rows[0]["figure_profile"]),(25,"adult_glamour_female"))
+        self.assertEqual(rows[1]["age"],13)
+        self.assertNotIn("figure_profile",rows[1])
+        with self.assertRaisesRegex(ValueError,"其他故事人物|共同身份"):
+            handoff.resolve_character_designs([{**outfit,"story_character_id":"other"},parent])
+        with self.assertRaisesRegex(ValueError,"身份"):
+            handoff.resolve_character_designs([parent,{**younger,"identity_id":"face","story_character_id":"other"}])
+
+    def test_new_package_rechecks_prompts_offline_and_v2_is_recoverable(self):
+        handoff.freeze(self.args)
+        out=self.args.output
+        with patch.object(handoff.prompts,"check_batch",return_value={"status":"FAIL","issues":[{"reference":"掌柜冬装CH","code":"REPAIR"}]}):
+            with self.assertRaisesRegex(ValueError,"REPAIR"):
+                handoff.check_files(out)
+        old=handoff.load(out/handoff.MANIFEST)
+        old["schema"]=handoff.CAST_SCHEMA
+        del old["checks"]["character_design"]
+        (out/handoff.MANIFEST).write_bytes(handoff.packed(old))
+        with self.assertRaisesRegex(ValueError,"旧 V2"):
+            handoff.check_files(out)
+        record=handoff.check_files(out,allow_legacy=True)
+        self.assertEqual(record["state"],"LEGACY_DESIGN_UNVERIFIED")
+        self.args.replace_sha256=record["sha256"]
+        self.assertEqual(handoff.freeze(self.args)["state"],"TEXT_READY")
+
+    def test_missing_age_metadata_needs_director_review(self):
+        for row in self.rows:
+            row.pop("age_stage",None)
+        self.file("rows.json",self.rows)
+        with self.assertRaisesRegex(ValueError,"年龄"):
+            handoff.freeze(self.args)
+        self.assertFalse(self.args.output.exists())
+
+    def test_ordinary_same_person_multi_outfit_requires_each_occasion_and_actual_prompt(self):
+        states=[dict(reference="掌柜冬装CH",story_character_id="keeper",age=32,episodes=[1],prompt="棉袄"),
+                dict(reference="掌柜夏装CH",story_character_id="keeper",age=32,episodes=[2],prompt="布衫")]
+        with self.assertRaisesRegex(ValueError,"WARDROBE_STATE_NOT_IN_PROMPT"):
+            handoff.check_prompt_batch(states,{"image_aesthetic_profile":"project"})
+        for state, occasion in zip(states, ["冬天值班","夏日探亲"]):
+            state.update(wardrobe_occasion=occasion, wardrobe_signature=state["prompt"])
+        self.assertEqual(handoff.check_prompt_batch(states,{"image_aesthetic_profile":"project"})["status"],"PASS")
+        states[1].update(prompt="棉袄",wardrobe_signature="棉袄")
+        with self.assertRaisesRegex(ValueError,"CROSS_OCCASION_COSTUME_REPEAT"):
+            handoff.check_prompt_batch(states,{"image_aesthetic_profile":"project"})
+        states[1]["wardrobe_continuity_reason"]="承接前场，连续穿同一套值班棉袄去见家人"
+        self.assertEqual(handoff.check_prompt_batch(states,{"image_aesthetic_profile":"project"})["status"],"PASS")
+
+    def test_director_and_batch_character_prompt_disagreement_cannot_freeze(self):
+        reg = [dict(reference_tag=r["reference"],asset_id=r["asset_id"]) for r in self.rows]
+        reg[0]["prompt"]="另一套衣服"
+        self.file("asset_context.json",{"assets":reg})
+        with self.assertRaisesRegex(ValueError,"掌柜冬装CH.*实际送模"):
+            handoff.freeze(self.args)
+        self.assertFalse(self.args.output.exists())
 
 if __name__=="__main__":
     unittest.main()
