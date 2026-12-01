@@ -11,6 +11,8 @@ metadata:
 本阶段由V2.27的Skill02与Skill02A合并而成，必须在同一回合内一次产出入戏两份状态：
 `dramaturgy.json`（含`01_剧本分析报告.md`）与`character_performance_bible_v2_20_0.json`（含人物分级、必填表演真相、状态资产映射）。
 
+在既有人物表标明女主（可多位）及各自首次亮相集场，按原文核出第 1 集实际入画、可辨认的年轻女性。注明同场关系及确有戏剧作用的外貌反差，交 03 设计选角。限定范围续做时沿用已知的全剧身份及前史。
+
 先读`references/character_voice_microperformance_knowledge_v2_20_0.md`；其余长期知识按`references/stage_index_v2_28.md`“阶段02”条目按需读取，禁止整读全库。
 
 

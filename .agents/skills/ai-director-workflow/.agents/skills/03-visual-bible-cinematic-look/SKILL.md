@@ -10,6 +10,8 @@ metadata:
 
 按[原文人物台账](../../../references/cast-coverage.md)为每个实际出镜的身份与状态设计 CH。先锁本人当前年龄，再按[导演服装与当前年龄](../../../references/cast-coverage.md#导演服装与当前年龄)填资产登记及同版实际送模批次。导演明确选定且成年证据成立的漂亮女性才采用该造型，详情见[精致年代偶像风规范](../../../../gpt-image25-asset-workflow/references/humanoid_beauty_v17.md)。其他角色按本人自然体态；面料做工、色彩和款式按年代、季节、场合、经济条件和剧本动作改善。同人跨场保留可辨认的脸和身形，换装具体改到衣物，纯连续状态沿用原因写回本条。
 
+读取 02 点出的首集年轻女性和各女主首次亮相场，按[首集选角与女主亮相](../../../../gpt-image25-asset-workflow/references/character_aesthetics.md#首集选角与女主亮相)把脸部特征、气质和当场造型落到各自 CH 的实际 `prompt`，与三库提示词保持一致。同场多人可各有美感；刻意平实的衬托留存剧情或导演依据。
+
 本阶段由V2.27的Skill03与Skill04合并而成，同一回合产出`visual_bible.json`、`02_全剧视觉圣经.md`、`asset_context.json`、每集`00_本集资产清单.md`。先完整读取`references/lighting_material_v21.md`（本包唯一光影与质感现行规则）。
 
 

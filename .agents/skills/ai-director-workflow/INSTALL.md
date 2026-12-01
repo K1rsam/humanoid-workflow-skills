@@ -1,6 +1,6 @@
 # 安装与运行
 
-Humanoid 2.2.2 以同一正式 Release 的三套 Skill 同级安装。导演组件 2.35.2 从 [SKILL.md](SKILL.md) 启动，制作时从正本登记出镜人物，按实际片段、镜头和状态键核对。以下为导演包原有的单卡工具用法。
+Humanoid 2.2.3 以同一正式 Release 的三套 Skill 同级安装。导演组件 2.35.3 从 [SKILL.md](SKILL.md) 启动，制作时从正本登记出镜人物，按实际片段、镜头和状态键核对。以下为导演包原有的单卡工具用法。
 
 将压缩包解压到AI导演工作流根目录。当前唯一规则入口为 references/current_rules_v2_21_0.md，唯一输出契约为 references/output_format_v2_21_0.md。
 
