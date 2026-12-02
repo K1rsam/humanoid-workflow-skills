@@ -225,7 +225,7 @@ def read_cast_inputs(args, config, records) -> CastInputs:
                       registry, config.get("image_aesthetic_profile", "project"))
 
 
-def check_frozen_cast_inputs(source_path: Path, source_bytes: bytes, cast: CastInputs) -> str | None:
+def check_frozen_cast_inputs(source_path: Path, source_bytes: bytes, cast: CastInputs) -> dict | None:
     """If exporting a portable package, consume exactly its reviewed inputs."""
     if source_path.name != "分镜.md" or not (source_path.parent / "handoff.json").is_file():
         return
@@ -239,7 +239,7 @@ def check_frozen_cast_inputs(source_path: Path, source_bytes: bytes, cast: CastI
             or info["files"].get(handoff.CAST) != cast.ledger_sha256
             or info["files"].get(handoff.QUEUE) != cast.queue_sha256):
         raise ValueError("当前基础分镜、原文指纹、出镜证据或生图队列与已冻结文字包不一致，请复核后重新冻结")
-    return receipt["sha256"]
+    return receipt
 
 
 def collect_referenced_images(references: list[str], images: dict[str, ApprovedImage]) -> list[ApprovedImage]:
@@ -346,13 +346,14 @@ def main() -> int:
         markdown, references = project_markdown(lines, fragments, cap, quality, video_aspect_ratio,
                                                 quality.load_waivers(args.gate_waivers), facts)
         cast = read_cast_inputs(args, config, records)
-        packet_sha = check_frozen_cast_inputs(args.source, source, cast)
+        packet = check_frozen_cast_inputs(args.source, source, cast)
+        packet_sha = packet["sha256"] if packet else None
         sys.path.insert(0, str(SKILLS / "ai-director-workflow" / "scripts"))
         from cast_coverage import validate_cast_coverage
         coverage = validate_cast_coverage(cast.ledger, markdown, cast.queue, cast.source_sha256, source_path=cast.original)
         design_queue = cast.queue
+        import text_handoff as handoff
         if packet_sha is None:
-            import text_handoff as handoff
             uses = handoff.collect_usage(handoff.episode_parts(source.decode("utf-8-sig")))
             design_queue = handoff.queue_rows(cast.queue, records.load(cast.registry) if cast.registry else None,
                                               uses, cast=cast.ledger)
@@ -360,7 +361,8 @@ def main() -> int:
         manifest = records.load(args.manifest)
         images = index_approved_images(manifest, args.manifest.parent, layout_report, records)
         cast_images = records.validate_cast_images(manifest, cast.ledger, design_queue, require_approved=True,
-                                                 manifest_base=args.manifest.parent)
+                                                 manifest_base=args.manifest.parent,
+                                                 current_casting=packet is None or packet["schema"] == handoff.SCHEMA)
         selected = collect_referenced_images(references, images)
         md_name = f"{title}_全剧提示词_最终版.md"
         md_bytes = markdown.encode("utf-8")

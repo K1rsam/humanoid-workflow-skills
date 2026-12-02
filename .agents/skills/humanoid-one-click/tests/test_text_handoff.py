@@ -46,7 +46,8 @@ class TestHandoff(unittest.TestCase):
         self.config=file("config.json",dict(locked=True,project_title="掌柜",asset_medium="live_action",
                          model="Seedance 2.5",layout_workflow="TEXT_ANCHOR",aspect_ratio="9:16",
                          asset_aspect_ratio="16:9",episodes=[1],aesthetic_direction="市井冬日写实",
-                         reference_purpose="无外部素材",image_aesthetic_profile="project"))
+                         reference_purpose="无外部素材",image_aesthetic_profile="project",
+                         featured_casting={"decisions": [], "empty_reason":"本段只见核账的男掌柜。"}))
         self.rows=[
             dict(asset_id="C2",reference="掌柜冬装CH",age_stage="adult",
                  figure_profile_reason="柜台值班穿棉袄，承接掌柜核账的冬日戏。",depends_on=["掌柜母版CH"],prompt="身形敦实，棉袄，五官随已确认母版。"),
@@ -134,6 +135,28 @@ class TestHandoff(unittest.TestCase):
         self.assertEqual(old["shot_review"], "NOT_RECORDED_UNDER_V5")
         self.args.replace_sha256 = old["sha256"]
         self.assertEqual(handoff.freeze(self.args), receipt)
+
+    def test_v7_checks_preflight_offline_and_respects_older_v6_receipt(self):
+        receipt = handoff.freeze(self.args)
+        self.assertEqual(receipt["schema"], handoff.SCHEMA)
+        folder = self.args.output
+        config_file = folder / handoff.CONFIG
+        manifest_file = folder / handoff.MANIFEST
+        config = handoff.load(config_file)
+        del config["featured_casting"]
+        config_file.write_bytes(handoff.packed(config))
+        manifest = handoff.load(manifest_file)
+        manifest["files"][handoff.CONFIG] = handoff.digest(config_file.read_bytes())
+        manifest_file.write_bytes(handoff.packed(manifest))
+        with self.assertRaisesRegex(ValueError, "featured_casting"):
+            handoff.check_files(folder)
+        manifest["schema"] = handoff.EXTENDED_SCHEMA
+        manifest_file.write_bytes(handoff.packed(manifest))
+        old_hash = handoff.digest(manifest_file.read_bytes())
+        self.assertEqual(handoff.check_files(folder, old_hash)["state"], "TEXT_READY")
+        self.file("config.json",config)
+        with self.assertRaisesRegex(ValueError, "featured_casting"):
+            handoff.freeze(self.args)
 
     def test_v5_uses_its_signed_detectors_when_v6_requires_another_review(self):
         handoff.freeze(self.args)

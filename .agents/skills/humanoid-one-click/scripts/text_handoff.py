@@ -22,6 +22,7 @@ import humanoid_prompt_quality as quality
 from cast_coverage import validate_cast_coverage
 from source_asset_bindings import validate_action_bindings
 from shot_timing import project_segment_cap
+from featured_casting import validate_featured_casting
 from legacy_v5 import asset_plan_review as v5_asset_plan
 from legacy_v5.shot_evidence import inspect_shot_evidence as inspect_v5_shots
 
@@ -30,7 +31,8 @@ CAST_SCHEMA = "humanoid-text-handoff/v2"
 DESIGN_SCHEMA = "humanoid-text-handoff/v3"
 ACTION_SCHEMA = "humanoid-text-handoff/v4"
 SHOT_SCHEMA = "humanoid-text-handoff/v5"
-SCHEMA = "humanoid-text-handoff/v6"
+EXTENDED_SCHEMA = "humanoid-text-handoff/v6"
+SCHEMA = "humanoid-text-handoff/v7"
 CAST = "state/cast_coverage.json"
 MD, PROMPTS, INDEX = "分镜.md", "三库生图提示词.md", "资产集数索引.md"
 QUEUE, CONFIG, PLAN = "state/base_image_prompt_batch.json", "state/project_config.json", "state/layout_plan.json"
@@ -43,7 +45,7 @@ PRODUCTION_OPTIONS = (
     "project_title", "asset_medium", "aspect_ratio", "asset_aspect_ratio", "model", "layout_workflow",
     "image_route", "image_aesthetic_profile", "aesthetic_direction", "reference_purpose",
     "reuse_scope", "reference_assets", "image_settings", "effective_card_cap", "source_sha256",
-    "director_container_ceiling_seconds", "episodes", "dialogue_cps", "dialogue_cps_range",
+    "director_container_ceiling_seconds", "episodes", "dialogue_cps", "dialogue_cps_range", "featured_casting",
 )
 QUEUE_FIELDS = ("state_reason", "bundle_ok", "bundle_reason", "asset_kind", "board_layout", "age_stage", "story_character_id",
                 "sub_type", "identity_id", "role_tier", "reference_assets", "design_constraints", "review_focus")
@@ -149,7 +151,7 @@ def checked_reviews(records, parts, md_hash, src_hash, cast=None, *, direction_t
                     inspections=None):
     direction = None
     if direction_text is not None:
-        if schema == SCHEMA:
+        if schema in (EXTENDED_SCHEMA, SCHEMA):
             reports = inspections if inspections is not None else quality.inspect_review_sources(direction_text)
             direction = index_direction_reports(direction_text, reports.values())
         else:
@@ -186,7 +188,7 @@ def checked_reviews(records, parts, md_hash, src_hash, cast=None, *, direction_t
 def lock_config(director, choices, source_hash, parts):
     require(director.get("locked") is True, "需要实际已确认的导演配置 locked=true")
     merged = {**director, **choices}
-    for key in ("model", "layout_workflow", "aspect_ratio"):
+    for key in ("model", "layout_workflow", "aspect_ratio", "featured_casting"):
         if key in choices and key in director:
             require(choices[key] == director[key], f"开工选项与导演配置冲突 {key}")
     config = {k: merged[k] for k in PRODUCTION_OPTIONS if k in merged}
@@ -327,7 +329,7 @@ def describe(queue):
     return assets, "\n".join(prompts_md).encode(), "\n".join(index).encode()
 
 
-def check_prompt_batch(queue, config):
+def check_prompt_batch(queue, config, *, current_casting=True):
     for row in queue:
         ref = row["reference"]
         if not ref.endswith("CH") or not prompts.is_single_character(
@@ -335,7 +337,7 @@ def check_prompt_batch(queue, config):
             continue
         require(row.get("age") not in (None, "") or row.get("age_stage"),
                 f"{ref} 缺当前状态的年龄或年龄阶段。查导演登记；原稿未明确可显式登记 age_stage=unknown。")
-    report = prompts.check_batch(queue, aesthetic_profile=config["image_aesthetic_profile"])
+    report = prompts.check_batch(queue, aesthetic_profile=config["image_aesthetic_profile"], current_casting=current_casting)
     if report["status"] != "PASS":
         raise ValueError("生图提示词待定向返修，按行更新导演登记与送模稿后复检：" +
                          json.dumps(report["issues"], ensure_ascii=False))
@@ -353,7 +355,7 @@ def check_files(folder, expected_hash=None, *, allow_legacy=False):
     legacy = info["schema"] == LEGACY_SCHEMA
     require(not legacy or allow_legacy, "旧文字包缺少原剧本逐镜人物核对。请从原稿补齐 cast_coverage.json，复审后以原包回执重新冻结。")
     previous = info["schema"] == CAST_SCHEMA
-    require(info["schema"] in (SCHEMA, SHOT_SCHEMA, ACTION_SCHEMA, DESIGN_SCHEMA, CAST_SCHEMA, LEGACY_SCHEMA) and info["state"]=="TEXT_READY" and info["image_status"]=="PENDING",
+    require(info["schema"] in (SCHEMA, EXTENDED_SCHEMA, SHOT_SCHEMA, ACTION_SCHEMA, DESIGN_SCHEMA, CAST_SCHEMA, LEGACY_SCHEMA) and info["state"]=="TEXT_READY" and info["image_status"]=="PENDING",
             "不是可接续的文字包")
     base={MD,PROMPTS,INDEX,QUEUE,CONFIG}
     if not legacy:
@@ -388,8 +390,10 @@ def check_files(folder, expected_hash=None, *, allow_legacy=False):
     checked_queue=queue_rows(queue,None,collect_usage(parts),cast=cast,resolve_design=not (previous or legacy))
     if not legacy:
         validate_cast_coverage(cast, storyboard, checked_queue, src["sha256"])
-        if info["schema"] in (ACTION_SCHEMA, SHOT_SCHEMA, SCHEMA):
+        if info["schema"] in (ACTION_SCHEMA, SHOT_SCHEMA, EXTENDED_SCHEMA, SCHEMA):
             validate_action_bindings(cast, storyboard, checked_queue)
+    if info["schema"] == SCHEMA:
+        validate_featured_casting(config, checked_queue, cast)
     check_external_refs(config, queue)
     require({r["reference"]:r for r in checked_queue} == {r["reference"]:r for r in queue},
             "依赖、集数或队列图名与分镜不符")
@@ -398,7 +402,7 @@ def check_files(folder, expected_hash=None, *, allow_legacy=False):
         plan=load(folder/PLAN)
         check_plan(plan,(folder/MD).read_bytes(),folder,collect_usage(parts))
     reviews = checked_reviews(info["reviews"], parts, files[MD], src["sha256"], cast,
-                    direction_text=storyboard if info["schema"] in (ACTION_SCHEMA, SHOT_SCHEMA, SCHEMA) else None,
+                    direction_text=storyboard if info["schema"] in (ACTION_SCHEMA, SHOT_SCHEMA, EXTENDED_SCHEMA, SCHEMA) else None,
                     schema=info["schema"])
     assets, pm, ix = describe(queue)
     require(info["assets"]==assets and pm==(folder/PROMPTS).read_bytes() and ix==(folder/INDEX).read_bytes(),
@@ -408,11 +412,11 @@ def check_files(folder, expected_hash=None, *, allow_legacy=False):
         checks["cast_coverage"] = "PASS"
     if not (previous or legacy):
         checks["character_design"] = "PASS"
-    if info["schema"] in (ACTION_SCHEMA, SHOT_SCHEMA, SCHEMA):
+    if info["schema"] in (ACTION_SCHEMA, SHOT_SCHEMA, EXTENDED_SCHEMA, SCHEMA):
         checks["source_asset_bindings"] = "PASS"
     if not (legacy or needs_design):
-        check_prompt_batch(checked_queue,config)
-    if info["schema"] in (SHOT_SCHEMA, SCHEMA):
+        check_prompt_batch(checked_queue, config, current_casting=info["schema"] == SCHEMA)
+    if info["schema"] in (SHOT_SCHEMA, EXTENDED_SCHEMA, SCHEMA):
         checks["asset_plan_review"] = "PASS"
         require(isinstance(info.get("asset_plan_review"), list), "缺资产预审记录")
         reviewer = v5_asset_plan if info["schema"] == SHOT_SCHEMA else prompts
@@ -425,20 +429,20 @@ def check_files(folder, expected_hash=None, *, allow_legacy=False):
             "episodes":len(parts),"base_assets":len(queue),"batch":QUEUE,"config":CONFIG}
     if info["schema"] == DESIGN_SCHEMA:
         receipt["source_asset_review"] = "NOT_RECORDED_IN_V3"
-    if info["schema"] in (SHOT_SCHEMA, SCHEMA):
+    if info["schema"] in (SHOT_SCHEMA, EXTENDED_SCHEMA, SCHEMA):
         # Each candidate ID has just been matched once by checked_reviews.
         retained = sum(len(choice["ids"]) for row in reviews for choice in row.get("direction_review", []))
         receipt["shot_review"] = {"candidate_groups": retained, "signed_retained": retained,
                                   "open_groups": 0, "observed_hard_errors": 0}
     else:
         receipt["shot_review"] = "NOT_RECORDED_UNDER_V5"
-    if info["schema"] in (SHOT_SCHEMA, SCHEMA):
+    if info["schema"] in (SHOT_SCHEMA, EXTENDED_SCHEMA, SCHEMA):
         receipt["asset_plan_review"] = {"reuse_candidates": len(asset_plan["reuse_candidates"]),
                                         "casting_reviews": len(asset_plan["casting_reviews"]),
                                         "open_groups": 0}
     else:
         receipt["asset_plan_review"] = "NOT_RECORDED_UNDER_V5"
-    receipt["extended_review"] = "VERIFIED_UNDER_V6" if info["schema"] == SCHEMA else "NOT_RECORDED_UNDER_V6"
+    receipt["extended_review"] = "VERIFIED_UNDER_V6" if info["schema"] in (EXTENDED_SCHEMA, SCHEMA) else "NOT_RECORDED_UNDER_V6"
     return receipt
 
 
@@ -470,7 +474,9 @@ def preview_asset_plan(args):
     cast = load(args.cast_coverage or args.config.with_name("cast_coverage.json"))
     config = lock_config(load(args.config), load(args.choices) if args.choices else {},
                          digest(args.source.read_bytes()), parts)
-    return prompts.review_asset_plan(working_queue(args, parts, cast), config, text, cast=cast)
+    queue = working_queue(args, parts, cast)
+    validate_featured_casting(config, queue, cast)
+    return prompts.review_asset_plan(queue, config, text, cast=cast)
 
 
 def build(args, folder):
@@ -513,6 +519,7 @@ def build(args, folder):
     (folder/MD).write_bytes(body)
     stats=quality.audit_markdown_file(folder/MD, cap=config["effective_card_cap"], inspections=inspections)
     require(stats["mechanical_status"]=="PASS", "分镜文字审核失败 "+str(stats.get("doc_issues",[])[:4])+" "+str({k:v for k,v in stats.items() if k.endswith("_count") and v}))
+    validate_featured_casting(config, queue, cast)
     check_prompt_batch(queue,config)
     plan = prompts.review_asset_plan(queue, config, text, cast=cast)
     review_path = getattr(args, "asset_review", None)

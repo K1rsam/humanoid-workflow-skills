@@ -269,7 +269,18 @@ WORK_CONTEXT = re.compile(r"保暖|御寒|寒冬|风雪|冬装|防护|狩猎|林
 CONTINUITY = re.compile(r"同一|同套|原套|原衣|原装|连续|接戏|连戏|未换|来不及换|无暇换|仍穿|沿穿|制服|工装")
 
 
-def figure_issues(row, prompt, period_idol):
+# Concrete design decisions in the signed garment phrase; historical suitability is read against the scene.
+GARMENT_CUT = re.compile(r"收腰|腰线|高腰|合体|修身|落肩|插肩|泡袖|折袖|卷袖|七分袖|窄袖|小翻领|方领|圆领|立领|翻领|拼接|滚边|撞色|镶边|包边|开衩|褶|斜襟|双排扣|包扣|盘扣|暗扣|直筒|阔腿|锥形|百褶|束腰|短裁|腰带|公主线|明线|廓形|短款")
+GARMENT_PALETTE = re.compile(r"[蓝绿白黑灰粉紫黄橙棕褐青靛绛赭金银米驼]|格纹|条纹|碎花|素色|印花|提花")
+EVERYDAY_FABRIC = re.compile(r"棉|毛料|粗纺|平布|麻布|细布|布料|纱|皮质|丝质")
+
+def concrete_wardrobe(signature):
+    return bool(signature and sum(bool(p.search(signature)) for p in
+                (GARMENT_CUT, GARMENT_PALETTE)) +
+                bool(FABRIC_ANCHOR.search(signature) or EVERYDAY_FABRIC.search(signature)) >= 2)
+
+
+def figure_issues(row, prompt, period_idol, current_casting=True):
     problems = []
     selected = row.get("figure_profile") == SELECTED
     declared = age_bounds(row.get("age"))
@@ -303,13 +314,16 @@ def figure_issues(row, prompt, period_idol):
             if not _find_positive_hit(pattern, prompt):
                 problems.append((code, message))
         signature = row.get("wardrobe_signature")
+        reason = row.get("state_reason")
+        justified = (isinstance(reason, str) and WORK_CONTEXT.search(reason)
+                     and WORK_CONTEXT.search(str(row.get("wardrobe_occasion") or "") + str(signature or "")))
+        if current_casting and isinstance(signature, str) and not concrete_wardrobe(signature) and not justified:
+            problems.append(("WARDROBE_STYLE_DETAIL_MISSING",
+                             "把当时、当场穿得起的衣装写具体，点明剪裁、面料、配色搭配中的实际细节。"))
         if period_idol and isinstance(signature, str) and signature:
             review = (_find_positive_hit(DATED_WARDROBE, signature)
                       or (_find_positive_hit(DRAB_COLOR, signature) and not _find_positive_hit(BRIGHT_ELEGANT_COLOR, signature))
                       or (_find_positive_hit(BASIC_DATED_FABRIC, signature) and not _find_positive_hit(UPGRADED_FABRIC, signature)))
-            reason = row.get("state_reason")
-            justified = (isinstance(reason, str) and WORK_CONTEXT.search(reason)
-                         and WORK_CONTEXT.search(str(row.get("wardrobe_occasion") or "") + signature))
             if review and not justified:
                 problems.append(("WARDROBE_DESIGN_NEEDS_REPAIR",
                                  "核对该场的主衣装、面料、色块或按剧情填写具体的保暖/制服等依据。"))
@@ -382,7 +396,8 @@ def classify_bundled_prop(stem: str) -> str:
     return "REVIEW"
 
 
-def check_batch(batch: object, *, allow_bundled_props: bool = False, aesthetic_profile: str = "period_idol") -> dict:
+def check_batch(batch: object, *, allow_bundled_props: bool = False, aesthetic_profile: str = "period_idol",
+                current_casting: bool = True) -> dict:
     if aesthetic_profile not in {"period_idol", "project"}:
         raise ValueError("Unknown image aesthetic profile")
     if not isinstance(batch, list) or not batch:
@@ -463,7 +478,7 @@ def check_batch(batch: object, *, allow_bundled_props: bool = False, aesthetic_p
                 issues.append({"row": row_number, "reference": reference, "code": "INAPPROPRIATE_GLAMOUR_BODY_TARGET",
                                "detail": "专属造型需绑定导演实际选定的单人身份。"})
             if single:
-                for code, detail in figure_issues(row, prompt, aesthetic_profile == "period_idol"):
+                for code, detail in figure_issues(row, prompt, aesthetic_profile == "period_idol", current_casting):
                     issues.append({"row": row_number, "reference": reference, "code": code, "detail": detail})
             if single and aesthetic_profile == "period_idol":
                 missing = [label for label, rx in (("肤色", SKIN_ANCHOR), ("面料", FABRIC_ANCHOR), ("发型", HAIR_ANCHOR)) if not rx.search(prompt)]
@@ -565,9 +580,23 @@ def check_batch(batch: object, *, allow_bundled_props: bool = False, aesthetic_p
     }
 
 
+def current_casting_for_batch(batch_path):
+    folder = batch_path.resolve().parent.parent
+    if (batch_path.resolve() != folder / "state" / "base_image_prompt_batch.json"
+            or not (folder / "handoff.json").is_file()):
+        return True
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "humanoid-one-click" / "scripts"))
+    import text_handoff
+    if text_handoff.load(folder / text_handoff.MANIFEST)["schema"] == text_handoff.SCHEMA:
+        return True
+    return text_handoff.check_files(folder)["schema"] == text_handoff.SCHEMA
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("batch", type=Path, help="JSON array with reference and actual prompt fields")
+    parser.add_argument("--submissions", type=Path, help="按导演键校验实际送模的 key/imagegenArgs 子批次")
+    parser.add_argument("--manifest", type=Path, help="核对换装所用同人同龄母版的采用清单")
     parser.add_argument("--asset-plan", action="store_true", help="只读预览当前文字队列的低频资产与重点身份，不提交生成")
     parser.add_argument("--storyboard", type=Path, help="现行分镜 MD，默认批次的上级项目目录/分镜.md")
     parser.add_argument("--project-config", type=Path, help="默认批次同目录的 project_config.json")
@@ -592,7 +621,15 @@ def main() -> int:
                 queue = handoff.queue_rows(queue, registry, handoff.collect_usage(handoff.episode_parts(storyboard)), cast=cast)
             print(json.dumps(review_asset_plan(queue, config, storyboard, cast=cast), ensure_ascii=False, indent=2))
             return 0
-        result = check_batch(json.loads(args.batch.read_text(encoding="utf-8-sig")), allow_bundled_props=args.allow_bundled_props, aesthetic_profile=args.aesthetic_profile)
+        batch = json.loads(args.batch.read_text(encoding="utf-8-sig"))
+        current_casting = current_casting_for_batch(args.batch)
+        if args.submissions:
+            from submission_checks import check_submissions
+            result = check_submissions(batch, args.submissions, args.manifest, args.aesthetic_profile,
+                                       allow_bundled_props=args.allow_bundled_props, current_casting=current_casting)
+        else:
+            result = check_batch(batch, allow_bundled_props=args.allow_bundled_props,
+                                 aesthetic_profile=args.aesthetic_profile, current_casting=current_casting)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         result = {"status": "FAIL", "checked": 0, "issues": [{"code": "BATCH_READ_ERROR", "detail": str(exc)}]}
     print(json.dumps(result, ensure_ascii=False))

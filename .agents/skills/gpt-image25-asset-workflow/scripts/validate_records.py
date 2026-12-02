@@ -251,13 +251,15 @@ def costume_observation(asset, base):
     return check['note'], {i['sha256'] for i in images}
 
 
-def directly_observed(note, row):
+LEG_PROPORTION = re.compile(r"(?:腿身|双腿|腿线|腿部|下肢|腿长|腿形|腿型|下半身)[^，。；;]{0,9}(?:长|舒展)|(?:高挑|修长|长挑)[^，。；;]{0,9}(?:腿|下肢|下半身)|胯线[^，。；;]{0,8}鞋(?:面|口|底)")
+def directly_observed(note, row, current_casting=True):
     # Shared anatomical terms are expected. Both actual views still need their own observations.
     observed = [s.strip() for s in re.split(r'[。；;\n]', note) if s.strip() and not REVIEW_SOURCE.search(s)]
     prompt = row.get('prompt', '')
     independent = [s for s in observed if s not in prompt]
     return (bust_observations('。'.join(observed)) == {'fullness', 'front', 'side'}
-            and {'front', 'side'} <= bust_observations('。'.join(independent)))
+            and {'front', 'side'} <= bust_observations('。'.join(independent))
+            and (not current_casting or any(LEG_PROPORTION.search(s) for s in independent)))
 
 
 def unresolved_figure_failure(note):
@@ -279,7 +281,48 @@ def observed_thick_layers(note):
     return False
 
 
-def check_costumed_bust(row, asset, char, assets, characters, batch, base):
+def body_parents(row, batch):
+    """Resolve same-age same-person boards in the signed dependency chain (not an unrelated face)."""
+    seen, result = set(), []
+    pending = list(row.get('depends_on', []))
+    while pending:
+        ref = pending.pop()
+        if ref in seen or ref not in batch:
+            continue
+        seen.add(ref)
+        parent = batch[ref]
+        if (parent.get('figure_profile') == SELECTED and
+                age_bounds(parent.get('age')) == age_bounds(row.get('age')) and
+                (parent.get('story_character_id') or parent.get('identity_id')) ==
+                (row.get('story_character_id') or row.get('identity_id')) and
+                (not parent.get('identity_id') or not row.get('identity_id') or
+                 parent['identity_id'] == row['identity_id'])):
+            result.append(parent)
+            pending.extend(parent.get('depends_on', []))
+    return result
+
+
+def observed_parent_boards(parents, assets, characters, base):
+    for parent in parents:
+        ref = parent['reference']
+        asset = assets.get(parent.get('asset_id', ref))
+        if (not asset or asset['status'] not in FINAL or asset['canonical_name'] + 'CH' != ref or
+                asset['asset_kind'] != 'character' or asset['stage'] not in {'five_view', 'seven_view'}):
+            continue
+        if len(asset["bindings"]) != 1:
+            continue
+        binding = asset["bindings"][0]
+        char = characters.get(binding["character_id"])
+        if not char or ((parent.get("story_character_id") and parent["story_character_id"] != char["story_character_id"])
+                        or (parent.get("identity_id") and parent["identity_id"] != binding["identity_id"])):
+            continue
+        verify_cast_age(parent, binding, ref)
+        note, _ = costume_observation(asset, base)
+        if not unresolved_figure_failure(note) and directly_observed(note, parent):
+            yield asset
+
+
+def check_costumed_bust(row, asset, char, assets, characters, batch, base, *, current_casting=True):
     ref = row['reference']
     require(base is not None, f'采用导演选定体型需要清单目录与实图质检记录 {ref}')
     tier = classify_character_figure_tier(ref, row.get('prompt', ''), figure_profile=row.get('figure_profile'),
@@ -289,10 +332,21 @@ def check_costumed_bust(row, asset, char, assets, characters, batch, base):
             f'采用造型与导演选定的本人年龄、身份或阶段冲突 {ref}')
     note, hashes = costume_observation(asset, base)
     require(not unresolved_figure_failure(note), f'服装结构实审仍有胸型或腿身不达标观察 {ref}')
-    if directly_observed(note, row):
+    parents = body_parents(row, batch) if current_casting else []
+    if parents:
+        require(any(parent['final_image']['sha256'] in hashes and
+                    parent['final_image']['sha256'] != asset['final_image']['sha256']
+                    for parent in observed_parent_boards(parents, assets, characters, base)),
+                f'衍生板的服装结构实审须实际并看本板与同龄本人已验正侧身的母版整图 {ref}')
+    if directly_observed(note, row, current_casting):
         return
     require(THICK_COSTUME.search(row.get('wardrobe_signature') or '') and observed_thick_layers(note),
-            f'成图须独立记录丰满胸型、正面衣片容量与侧面胸峰轮廓 {ref}；不符合应返修')
+            f'成图须独立记录腿身比例、丰满胸型、正面衣片容量与侧面胸峰轮廓 {ref}；不符合应返修')
+    if current_casting:
+        require(LEG_PROPORTION.search(note) and not unresolved_figure_failure(note),
+                f'厚衣板仍需检查实际腿身比例 {ref}')
+    if parents:
+        return  # the direct source and current covered garment were checked above
     master_hash = char['identity_master']['sha256']
     require(master_hash in hashes and master_hash != asset['final_image']['sha256'],
             f'厚衣遮挡需同时引用本板与已审同龄身形母版实图 {ref}')
@@ -311,7 +365,7 @@ def check_costumed_bust(row, asset, char, assets, characters, batch, base):
                 not current_age or master_age != current_age):
             continue
         master_note, _ = costume_observation(master, base)
-        if not unresolved_figure_failure(master_note) and directly_observed(master_note, source_row):
+        if not unresolved_figure_failure(master_note) and directly_observed(master_note, source_row, current_casting):
             return
     raise RecordError(f'厚衣遮挡缺少同一身份同龄版本、已直接观察正侧形体的采用母版 {ref}')
 
@@ -340,7 +394,7 @@ def check_standalone_batch(manifest, queue, base):
     return {'selected_boards_checked': reviewed}
 
 
-def validate_cast_images(manifest, cast_coverage, queue, *, require_approved=True, manifest_base=None):
+def validate_cast_images(manifest, cast_coverage, queue, *, require_approved=True, manifest_base=None, current_casting=True):
     """Join verified shot identities to the V2 manifest (itself checked by validate_manifest)."""
     identities = unique_rows(cast_coverage['identities'], 'id', '导演故事角色')
     characters = unique_rows(manifest['characters'], 'character_id', '生图角色')
@@ -396,7 +450,7 @@ def validate_cast_images(manifest, cast_coverage, queue, *, require_approved=Tru
                 f'采用图与签收的 identity_id 不一致 {ref}')
         verify_cast_age(row, binding, ref)
         if require_approved and row.get('figure_profile') == SELECTED:
-            check_costumed_bust(row, asset, char, assets, characters, batch, manifest_base)
+            check_costumed_bust(row, asset, char, assets, characters, batch, manifest_base, current_casting=current_casting)
         key = (person, binding['age_stage'])
         prior = same_age.setdefault(key, char)
         if prior['identity_id'] != char['identity_id']:
@@ -660,12 +714,13 @@ def check_package_cast(manifest, folder, *, require_approved, manifest_base=None
     sys.path.insert(0, str(scripts))
     import text_handoff
     folder = folder.absolute()
-    text_handoff.check_files(folder)
+    receipt = text_handoff.check_files(folder)
     coverage = folder / 'state' / 'cast_coverage.json'
     require(coverage.is_file(), '此文字包缺逐镜出镜身份；先回原剧本补录并重新冻结')
     return validate_cast_images(manifest, text_handoff.load(coverage),
                                 text_handoff.load(folder / text_handoff.QUEUE),
-                                require_approved=require_approved, manifest_base=manifest_base)
+                                require_approved=require_approved, manifest_base=manifest_base,
+                                current_casting=receipt["schema"] == text_handoff.SCHEMA)
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)

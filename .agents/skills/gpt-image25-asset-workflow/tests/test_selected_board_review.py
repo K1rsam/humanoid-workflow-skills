@@ -16,7 +16,7 @@ import validate_records as records
 
 class SelectedBoardReviewTests(unittest.TestCase):
     DIRECT = "腿身修长。正面薄衫前片随丰满胸型形成完整弧面，门襟垂直。侧面胸峰向前隆起。"
-    COAT = "厚棉服的棉层遮挡前胸轮廓，外层保留自然厚度；与已审母版比对肩位相符。"
+    COAT = "从衣摆至鞋口双腿修长。厚棉服的棉层遮挡前胸轮廓，外层保留自然厚度；与已审母版比对肩位相符。"
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -124,6 +124,61 @@ class SelectedBoardReviewTests(unittest.TestCase):
         self.queue[-1]["wardrobe_signature"] = "厚棉服"
         del self.row["figure_profile"]
         self.write_board(self.master, "腿身修长。")
+        self.assertEqual(1, self.batch()[0])
+
+    def test_lifestyle_master_requires_observing_legs_as_well_as_front_and_side(self):
+        no_legs = self.DIRECT.replace("腿身修长。", "三栏人物缩放一致，鞋底对齐。")
+        self.write_board(self.master, no_legs)
+        self.assertEqual(1, self.batch()[0])
+        # Legacy signed packages continue to accept their original on-image evidence.
+        records.check_costumed_bust(self.row, self.master, self.person,
+            {self.master["asset_id"]: self.master}, {self.person["character_id"]: self.person},
+            {self.row["reference"]: self.row}, self.folder, current_casting=False)
+
+    def test_actual_native_and_api_wardrobe_requests_require_reviewed_master(self):
+        from submission_checks import check_submissions
+        from check_base_image_prompts import check_batch
+        clothing = "雨青府绸小翻领衬衫配高腰裤"
+        base = self.row["reference"]
+        prompt = ("16:9五视图，左一正面与左二纯侧面从锁骨上方裁切至鞋底，头部与下巴完全不入画；"
+                  "左三完整背面头顶留白；右侧上下两张头像。22岁林青，长腿修长，胸型自然丰满，"
+                  "正面前胸衣片留出弧形容量；90度侧面胸峰自然前凸，领口端庄。" + clothing)
+        child = dict(self.row, reference="林青赴约装CH", asset_id="evening", depends_on=[base],
+                     wardrobe_occasion="八十年代县城下班赴约", wardrobe_signature=clothing, prompt=prompt)
+        queue = [self.row, child]
+        self.write_json("manifest.json", self.manifest)
+        args = {"prompt": prompt, "referenced_image_paths": [self.master["export_name"]]}
+        inputs = [{"key": child["reference"], "imagegenArgs": args}]
+        src, manifest = self.folder/"submit.json", self.folder/"manifest.json"
+        def check():
+            self.write_json("submit.json", inputs)
+            return check_submissions(queue, src, manifest, "project")
+        self.assertEqual("PASS", check()["status"])
+        args["image"] = args.pop("referenced_image_paths")
+        self.assertEqual("PASS", check()["status"])
+        # Copying references from a different project or just the two face crops is insufficient.
+        head = self.folder/"脸.png"
+        Image.new("RGB", (12, 12), "blue").save(head)
+        args["image"] = [head.name, head.name]
+        with self.assertRaisesRegex(records.RecordError, "母版整图"):
+            check()
+        args["image"] = [self.master["export_name"]]
+        args["prompt"] = prompt.replace("胸型自然丰满，", "").replace("布", "")
+        self.assertIn("ADULT_FEMALE_BUST_FULLNESS_MISSING", {x["code"] for x in check()["issues"]})
+        vague = dict(child, wardrobe_signature="时代新潮穿搭", prompt=prompt.replace(clothing, "时代新潮穿搭"))
+        self.assertIn("WARDROBE_STYLE_DETAIL_MISSING", {i["code"] for i in check_batch([vague], aesthetic_profile="project")["issues"]})
+        self.assertEqual("PASS", check_batch([vague], aesthetic_profile="project", current_casting=False)["status"])
+
+    def test_observable_derived_board_needs_full_parent_in_review(self):
+        child = dict(self.master, canonical_name="林青春装", export_name="角色-林青春装.png",
+                     asset_id="spring", quality_record="spring_review.json")
+        self.manifest["assets"].append(child)
+        self.queue.append(dict(self.row, reference="林青春装CH", asset_id="spring",
+                               depends_on=[self.row["reference"]]))
+        review = self.write_board(child, self.DIRECT, copy_faces=True)
+        self.assertEqual(0, self.batch()[0])
+        review["checks"]["costume_structure"]["image_ids"] = ["current"]
+        self.write_json(child["quality_record"], review)
         self.assertEqual(1, self.batch()[0])
 
     def test_real_evidence_hash_and_state_identity_must_match(self):

@@ -47,7 +47,7 @@ python -X utf8 $quality $lockedMD --review-details --episodes 6-10
 
 ## 接收与回执
 
-V6 用于新冻结与返修包。V5 沿其签发时的对白、时空和资产候选及签收规则复验，收到原散列可继续制图。V6 的额外观察在回执的 `extended_review` 标为 `VERIFIED_UNDER_V6`，旧版显示 `NOT_RECORDED_UNDER_V6`。成功回执的 `shot_review` 分列本次成稿的候选组数 `candidate_groups`、人工已签保留数 `signed_retained`、未决组数 `open_groups` 和规则直接确认的硬错数 `observed_hard_errors`。这一组数只描述本次成稿与已签记录；不能据此推算全剧创作质量或累计返修数量。既有 V4 包按签发版本复核，回执显示 `shot_review=NOT_RECORDED_UNDER_V5`。正在用旧回执制图的项目可继续；实际返修文字时凭原包散列换发 V6。
+V7 用于新冻结与返修包。V6 保留当时的选角和送模检查，按原回执接收。V5 沿其签发时的对白、时空和资产候选及签收规则复验，收到原散列可继续制图。V6 的额外观察在回执的 `extended_review` 标为 `VERIFIED_UNDER_V6`，旧版显示 `NOT_RECORDED_UNDER_V6`。成功回执的 `shot_review` 分列本次成稿的候选组数 `candidate_groups`、人工已签保留数 `signed_retained`、未决组数 `open_groups` 和规则直接确认的硬错数 `observed_hard_errors`。这一组数只描述本次成稿与已签记录；不能据此推算全剧创作质量或累计返修数量。既有 V4 包按签发版本复核，回执显示 `shot_review=NOT_RECORDED_UNDER_V5`。正在用旧回执制图的项目可继续；确需改编已签文字时，凭原包散列审核后按当前版签发。
 
 V4 复用同一份 `state/cast_coverage.json` 保存[源动作到镜头的用图](../../ai-director-workflow/references/source-actions.md#从源动作核对当镜用图)。新冻结和旧稿返修按原剧本核验实际动作、场头、镜内绑定与集数，再用同批独审摘要签发。V3 包按旧回执验读，核验输出标注该版未记录这项检查。
 
@@ -71,3 +71,17 @@ python -X utf8 $h verify $textPack --expect-sha256 $receiptHash
 整编完成分镜、人物登记和三库批次后，独审运行 `text_handoff.py asset-plan`，传入与冻结相同的 `--storyboard --batch --config --source`，有独立的 `--choices --registry --cast-coverage` 时一并传入。用返回的镜文与资产键核实道具是否能随已有场景实现，以及重点演员的年龄、身份和首次亮相设计。需调整时先在导演登记、实际提示词与镜文中改正，重新生成候选。
 
 对决定保留的候选，把 JSON 数组写在配置旁的 `asset_plan_review.json` 或随 `freeze --asset-review` 指定文件。每条记录提供 `ids`、代表项 `witness`、从该项摘取的 `excerpt` 和针对这次取舍的 `reason`。无候选时可省略文件。V6 的 `verify` 从随包的分镜、队列、人物登记和已选审美重算。项目内保存签收，制图只读最终文字包、对应的资产与实图采用记录。
+
+## 生活写实与年代偶像风的逐人选角
+
+对新仿真人项目，02 在既有集中预审中列出首集实际出现的年轻女性、全部女主及导演指定的其他重点女性，说明哪位角色适合高挑修长、胸型自然丰满并按当时潮流打扮，哪位因年龄或剧情需要保留自然造型。03 把已定人选对到本范围实际的母版和各套同龄换装。两种审美都保留本人的年龄、职业、生活条件与具体身形；服装的当时新意由剪裁、面料、色块或配件兑现。其他媒介走现有合同。
+
+把 `featured_casting` 写入导演配置或已确认开工 choices，由冻结器带进同版 `state/project_config.json`。同一人物的不同年龄线可分行。下面的林雯为虚构演示；`source_line` 必须对应本人在本项目 `cast_coverage.json` 原文登记的真实行号。
+
+```json
+{"featured_casting":{"decisions":[{"references":["林雯上班装CH","林雯赴宴装CH"],"figure_profile":"adult_glamour_female","age_origin":"casting","source_line":18,"reason":"在柜台工作时用收省短外衣和挺括斜纹布，赴宴改窄驳领套装；演出年龄选为26–30岁。"}]}}
+```
+
+- `age_origin=script` 用角色本人的原作年龄。`casting` 在故事角色已明确成年的基础上记录预审选择的演出年龄或范围，同人换装按该决定在每个 CH 的 `age` 写入确认值。源行没有直接年龄用语时，仅在开工确有明确角色成年设定后可补 `adult_role_confirmation`，如“原剧预审明确林雯这个角色已成年”。认定的是故事角色在本时间线的年龄；不确定就选自然造型。演员年龄、恋爱线及职业不能替角色确认成年。
+- 对进入本次预审、因本人剧情需要保留自然体态的重点女性，登记 `references`、`figure_profile=general` 和具体理由。首集所有可辨认人物照常在导演台账与 CH 提示词设计；明确未成年的自然造型等可省略成年专项名单，在本人的队列保留适龄造型。全范围确无适用人选时，使用 `decisions=[]` 并写 `empty_reason`。导演承担该判断，沿用一次预审和已获授权，无需增加中途用户确认。
+- 预审清单与实际 CH 逐状态对账。已选身份的每个同龄换装沿 `depends_on` 直接或间接追到一张共同的已选身形母版，具备可执行的正侧身形与该场的完整衣装提示词。冻结与接收两端均复核这份清单；直接接收已签 V4、V5、V6 时按原回执验读。
