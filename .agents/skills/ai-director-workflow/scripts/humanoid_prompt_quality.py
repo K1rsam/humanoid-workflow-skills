@@ -9,6 +9,7 @@ from pathlib import Path
 
 from dialogue_direction import inspect_dialogue_direction
 from shot_evidence import DECL, has_spatial_anchor, inspect_shot_evidence
+from scene_context_review import inspect_scene_context
 
 
 OPENING = "全程无BGM，无字幕。"
@@ -714,7 +715,40 @@ def audit_opening_state_conflict(lock_line: str, first_shot: str) -> list[dict]:
     return issues
 
 
-def audit_markdown_file(path: Path, facts: dict | None = None, waivers: dict | None = None, cap: int = 30) -> dict:
+def inspect_review_sources(text: str) -> dict:
+    return {"dialogue": inspect_dialogue_direction(text), "shots": inspect_shot_evidence(text),
+            "scene_context": inspect_scene_context(text)}
+
+
+def review_details(text: str, scope=None) -> dict:
+    # Always run global pattern checks before filtering the returned rows to an independent reader's batch.
+    if scope is not None:
+        available = {int(n) for n in re.findall(r"(?m)^第(\d+)集[ \t]*\r?$", text)}
+        if not set(scope) <= available:
+            raise ValueError("所选审阅集数超出输入分镜；请传完整定稿后按集筛选")
+    reports = inspect_review_sources(text)
+
+    def rows(key):
+        return [item for report in reports.values() for item in report[key]
+                if scope is None or item.get("episode") in scope]
+    hard, candidates = rows("hard_errors"), rows("review_candidates")
+    return {"status": "FAIL" if hard else "REVIEW_REQUIRED" if candidates else "PASS",
+            "hard_errors": hard, "review_candidates": candidates,
+            "candidate_groups_by_code": dict(Counter(item["code"] for item in candidates))}
+
+
+def episode_scope(value):
+    import argparse
+    if not re.fullmatch(r"[1-9]\d*(?:-[1-9]\d*)?", value):
+        raise argparse.ArgumentTypeError("集数使用正整数或连续区间，如 6-10")
+    first, last = (int(s) for s in (value.split("-", 1) if "-" in value else (value, value)))
+    if last < first:
+        raise argparse.ArgumentTypeError("结束集不能早于起始集")
+    return range(first, last + 1)
+
+
+def audit_markdown_file(path: Path, facts: dict | None = None, waivers: dict | None = None, cap: int = 30,
+                        *, inspections=None) -> dict:
     """Standalone full-MD quality audit usable for chunks (5-10 eps) or full dramas."""
     text = path.read_text(encoding="utf-8-sig")
     frags = re.split(r"(?m)^片段\d+", text)[1:]
@@ -766,9 +800,11 @@ def audit_markdown_file(path: Path, facts: dict | None = None, waivers: dict | N
             if errs := audit_opening_state_conflict(lock_line, first_shot):
                 opening_conflicts.append({"fragment_index": idx, "issues": errs})
 
-    direction = inspect_dialogue_direction(text)
+    inspections = inspect_review_sources(text) if inspections is None else inspections
+    direction = inspections["dialogue"]
     doc_issues = audit_document_quality(shot_bodies, frags)
-    doc_issues.extend(direction["hard_errors"])
+    for report in inspections.values():
+        doc_issues.extend(report["hard_errors"])
     for idx, frag in enumerate(frags, 1):
         durations = re.findall(r"(?m)^时长[：:]\s*(\d+)秒[ \t]*\r?$", frag)
         if len(durations) != 1 or not 4 <= int(durations[0]) <= cap:
@@ -801,7 +837,7 @@ def audit_markdown_file(path: Path, facts: dict | None = None, waivers: dict | N
     top5 = ctr.most_common(5)
     uniq_pct = round(100 * len(ctr) / max(len(clauses), 1), 2)
     top5_pct = round(100 * sum(c for _, c in top5) / max(len(clauses), 1), 2)
-    evidence = inspect_shot_evidence(text)
+    evidence = inspections["shots"]
     snd_frags = evidence["metrics"]["specific_sound_fragments"]
     all_durs = [shot_seconds(a, b) for f in frags for a, b in SHOT_TIME_RANGE.findall(f) if float(b) > float(a)]
     over_10s = sum(1 for d in all_durs if d > 10.0)
@@ -827,8 +863,12 @@ def audit_markdown_file(path: Path, facts: dict | None = None, waivers: dict | N
         or physical_contradictions
         or tod_blocking
     )
+    counts = Counter(item["code"] for report in inspections.values() for item in report["review_candidates"])
     return {
-        "status": "PASS" if passed else "FAIL",
+        "status": "FAIL" if not passed else "REVIEW_REQUIRED" if counts else "PASS",
+        "mechanical_status": "PASS" if passed else "FAIL",
+        "independent_review": {"state": "REQUIRES_SIGNOFF" if counts else "NO_FLAGGED_GROUPS",
+                               "candidate_groups": sum(counts.values()), "by_code": dict(counts)},
         "file": str(path),
         "waived": waived,
         "metrics": {
@@ -862,7 +902,12 @@ def audit_markdown_file(path: Path, facts: dict | None = None, waivers: dict | N
             "visual_fact_contradictions": len(fact_issues),
             "dialogue_delivery_coverage_pct": craft["delivery_coverage_pct"],
             "direction_only_singles": direction["metrics"]["direction_only_singles"],
-            "literal_cue_conflicts": len(direction["hard_errors"]),
+            "literal_cue_conflicts": direction["metrics"]["literal_conflicts"],
+            "simultaneous_voice_conflicts": sum(item["code"] == "HUMANOID_SIMULTANEOUS_VOICE_CONFLICT"
+                                                for item in direction["hard_errors"]),
+            "dialogue_patterns": {k: direction["metrics"][k] for k in
+                                  ("slot_pattern_shots", "exclamatory_soft_shots", "subsecond_dialogue_shots")
+                                  if k in direction["metrics"]},
         },
         "lock_placeholders_count": len(lock_placeholders),
         "opening_state_conflicts_count": len(opening_conflicts),
@@ -884,11 +929,12 @@ def audit_markdown_file(path: Path, facts: dict | None = None, waivers: dict | N
             "cold_open_without_character_count": len(structure["cold_open_without_character"]),
             "slowmo_dolly_overuse_count": len(structure["slowmo_dolly_overuse"]),
             "merge_candidate_count": len(structure["merge_candidates"]),
-            "note": "复审名单不判失败：逐项确认理由或改进后保留",
+            "note": "independent_review 列出须签收组。其他线索按原稿和前后镜抽读；机械审查与实际签收分别报告。",
         },
         "doc_issues": doc_issues,
         "samples": {
             "shot_evidence_candidates": evidence["review_candidates"][:5],
+            "scene_context_candidates": inspections["scene_context"]["review_candidates"][:5],
             "dialogue_direction_groups": direction["review_candidates"][:5],
             "lock_placeholders": lock_placeholders[:5],
             "opening_state_conflicts": opening_conflicts[:5],
@@ -923,7 +969,18 @@ def main() -> int:
     parser.add_argument("--waivers", type=Path, help="门禁豁免 JSON：{\"HUMANOID_RECURRING_SPEAKER_ON_COMPOSITE\": \"原因\"}，仅限需补图才能解决的门禁")
     parser.add_argument("--direction-details", action="store_true", help="输出对白演法硬错、模板与连续短镜的完整复审名单")
     parser.add_argument("--shot-evidence-details", action="store_true", help="列出镜内时空、站位和声音的完整定位与复核依据")
+    parser.add_argument("--review-details", action="store_true", help="完整稿全部冻结候选及硬错，可按批显示")
+    parser.add_argument("--episodes", type=episode_scope, help="和 --review-details 配用，只显示本批，例如 6-10")
     args = parser.parse_args()
+    if args.episodes is not None and not args.review_details:
+        parser.error("--episodes 配合 --review-details，输入仍为完整分镜")
+    if args.review_details:
+        try:
+            report = review_details(args.markdown.read_text(encoding="utf-8-sig"), args.episodes)
+        except ValueError as error:
+            parser.error(str(error))
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return int(bool(report["hard_errors"]))
     if args.shot_evidence_details:
         report = inspect_shot_evidence(args.markdown.read_text(encoding="utf-8-sig"))
         print(json.dumps(report, ensure_ascii=False, indent=2))
@@ -935,7 +992,7 @@ def main() -> int:
     facts = json.loads(args.facts.read_text(encoding="utf-8-sig")) if args.facts else None
     result = audit_markdown_file(args.markdown, facts, load_waivers(args.waivers), args.cap)
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0 if result["status"] == "PASS" else 1
+    return 0 if result["mechanical_status"] == "PASS" else 1
 
 
 if __name__ == "__main__":

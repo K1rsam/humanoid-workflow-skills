@@ -56,6 +56,44 @@ class ShotEvidenceTests(unittest.TestCase):
         self.assertEqual(self.codes(card("张平开口，镜头交给柜脚的裂纹。")), [])
         self.assertEqual(self.codes(card("林禾取出纸包@[药包PR]。", "张平接过纸包@[药包PR]。")), [])
 
+    def test_declared_actor_changes_set_and_named_destination_is_missing(self):
+        self.assertEqual(self.codes(card("张平起身收好账本，从客栈门框切到沈家门口，张平摸出家门钥匙。")), ["visual_space"])
+        self.assertEqual(self.codes(card("林禾说：“等你回到沈家门口再来电话。”")), [])
+        self.assertEqual(self.codes(card("张平看向林禾，切到林禾指尖压住的账本。")), [])
+        self.assertEqual(self.codes(card("张平拎起夜视仪放进包里，镜头切到沈家门口。")), ["visual_space"])
+        self.assertEqual(self.codes(card("再切夜视仪视角，纸窗外映出林禾轮廓；张平摘下仪器。")), [])
+
+    def test_elapsed_time_within_shot_and_unobservable_group_summary(self):
+        for shot in ("张平还盯着门缝。将近两个钟头过去，镇上最后一户才熄灯。",
+                     "林禾追到巷口，一行人各自回家，个个生怕邻人认出。"):
+            self.assertEqual(self.codes(card(shot)), ["visual_space"])
+        for shot in ("两个钟头过去，张平在窗下露面。", "延时摄影里窗影移过柜台。两个小时过去，灯灭。",
+                     "众人在巷口分散，林禾停在原地目送背影。"):
+            self.assertEqual(self.codes(card(shot)), [])
+
+    def test_last_shot_visibly_steps_onto_next_set(self):
+        next_scene = card("张平扶着井沿。", scene="槐树废井边").replace("3-1", "3-2")
+        for shot, expected in (("张平沿石路追来，一脚踩上槐树废井边的石沿。", ["visual_space"]),
+                               ("张平从石路望向槐树废井边，停住。", [])):
+            self.assertEqual(self.codes(card(shot) + "\n" + next_scene), expected)
+
+    def test_bare_predicate_and_unique_local_short_name_are_locatable(self):
+        from shot_evidence import has_spatial_anchor
+        self.assertTrue(has_spatial_anchor("里间有人等，送信人站门外。", {"无名送信人"}))
+        self.assertTrue(has_spatial_anchor("饭桌前晓禾摆筷。", {"沈晓禾", "陈芸"}))
+        self.assertFalse(has_spatial_anchor("饭桌前晓禾摆筷。", {"沈晓禾", "陆晓禾"}))
+
+    def test_adjacent_give_and_receive_can_span_one_reaction_without_prop_tags(self):
+        self.assertEqual(self.codes(card("张平摸出纸包往前递过去。", "林禾双手托住纸包，待张平松手。")), [])
+        self.assertEqual(self.codes(card("林禾把杯子递到老人身前。", "林禾轻声说：“慢点喝。”",
+                                         "反打接过水杯的张平，他朝孩子点头。")), [])
+        for next_shot in ("林禾接稳账本。", "张平自己捧住纸包。", "林禾没有接住纸包。"):
+            self.assertIn("blocking_continuity", self.codes(card("张平把纸包递过去。", next_shot)))
+        self.assertIn("blocking_continuity", self.codes(card("张平递过去纸包@[绿纸包PR]。",
+                                                             "林禾接稳纸包@[红纸包PR]。")))
+        self.assertIn("blocking_continuity", self.codes(card("张平把纸包递过去。",
+                         "林禾把桌边的另一个纸包放回，轻声说：“小心。”", "林禾捧住纸包。")))
+
     def test_empty_axis_slogan_vs_usable_blocking(self):
         shot = "张平挡住林禾，林禾伸手拦车。"
         self.assertEqual(self.codes(card(shot, lock="以门槛为轴线参照。")), ["blocking_continuity"])

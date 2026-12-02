@@ -74,6 +74,63 @@ class AssetPlanTests(unittest.TestCase):
             with self.subTest(note=note, excerpt=excerpt), self.assertRaises(ValueError):
                 validate_asset_plan_review(plan, [decision(first, excerpt, note), valid[1]])
 
+    def test_age_belongs_to_actor_and_relationship_is_separate(self):
+        def witness(person, quote, kind="visible"):
+            return {"id": person, "scene": "1-1", "line": 9, "kind": kind, "quote": quote}
+        cast = {"identities": [{"id": "小夏", "aliases": ["阿夏"]}, {"id": "老罗", "aliases": []}],
+                "sources": [witness("小夏", "阿夏：中年人？"), witness("小夏", "小夏：中老年人都喜欢。"),
+                            witness("小夏", "△小夏转身看向父亲。"), witness("小夏", "阿夏：我女儿今年十岁。"),
+                            witness("小夏", "阿夏：我今年22岁。"), witness("小夏", "阿夏：我是店里的经理，你叫什么？"),
+                            witness("老罗", "柜员：这位是商行的老板，老罗。", kind="mention")]}
+        queue = [row(n + "工作装CH", [1], story_character_id=n, age_stage="unknown", prompt="编发深蓝外套。")
+                 for n in ("小夏", "老罗")]
+        items = review_asset_plan(queue, {"episodes": [1]}, "", cast=cast)["casting_reviews"]
+        self.assertEqual(["阿夏：我今年22岁。"], [w["quote"] for w in items[0]["source_examples"]])
+        self.assertEqual(["阿夏：我是店里的经理，你叫什么？"], [w["quote"] for w in items[0]["role_examples"]])
+        self.assertEqual([], items[1]["source_examples"])
+        self.assertEqual("mention", items[1]["role_examples"][0]["source_kind"])
+
+    def test_late_lead_actual_use_and_frequent_support_are_distinct(self):
+        q = [row(n + "常装CH", [2, 3, 4], story_character_id=n, age_stage="unknown", prompt="棉衣。")
+             for n in ("小夏", "老罗", "木匠")]
+        cast = {"identities": [{"id": "小夏", "role_tier": "female_lead"}],
+                "sources": [{"id": "老罗", "scene": "2-1", "line": 3, "kind": "visible", "quote": "人物：老罗（男主）。"}]}
+        md = "\n".join(f"{ep}-1\n镜头1：小夏@[小夏常装CH]出场，老罗@[老罗常装CH]看见木匠@[木匠常装CH]。"
+                       for ep in (2, 3, 4))
+        by_person = {x["person"]: x for x in review_asset_plan(q, {"episodes": [1, 2, 3, 4]}, md, cast=cast)["casting_reviews"]}
+        self.assertTrue(by_person["小夏"]["declared_lead"])
+        self.assertTrue(by_person["老罗"]["source_lead"])
+        self.assertFalse(by_person["木匠"]["declared_lead"])
+        self.assertTrue(by_person["木匠"]["recurring_focus"])
+
+    def test_signed_reason_and_director_design_require_individual_observations(self):
+        queue = [row(n + "常装CH", [1], age_stage="unknown", story_character_id=n, prompt="身穿蓝棉袄。",
+                     figure_profile_reason="本剧生活写实、自然。") for n in ("郑乙", "马秀", "黎欢")]
+        plan = review_asset_plan(queue, {"episodes": [1]}, "")
+        observations = [decision(item, "蓝棉袄", "年龄未交代，以蓝棉袄表明值班身份。") for item in plan["casting_reviews"]]
+        with self.assertRaisesRegex(ValueError, "批次造型理由"):
+            validate_asset_plan_review(plan, observations)
+        for item in queue:
+            item["figure_profile_reason"] += item["story_character_id"]
+        plan = review_asset_plan(queue, {"episodes": [1]}, "")
+        with self.assertRaisesRegex(ValueError, "同一句选角签收"):
+            validate_asset_plan_review(plan, observations)
+        observations[0]["reason"] = "年龄未交代，采用自然写实造型。"
+        with self.assertRaisesRegex(ValueError, "实际造型"):
+            validate_asset_plan_review(plan, observations)
+
+    def test_target_action_and_documented_alternative_granularity(self):
+        queue = [row(ref, [1]) for ref in ("酒楼SC", "诊室饭碗PR", "家用饭碗PR", "灶房铁锅PR",
+                                            "厅内茶杯PR", "客房茶杯PR", "旧包租金手帕PR", "杏色手帕PR")]
+        queue[0]["prompt"] = "酒楼炉边有铁锅。"
+        text = ("1-1\n场景：场景-酒楼\n镜头1：桌边的碗@[诊室饭碗PR]还歪着。"
+                "他给另一人递过钥匙，铁锅@[灶房铁锅PR]摞在炉边。\n"
+                "镜头2：平视特写茶杯，旁人站起，她捧住那只茶杯@[厅内茶杯PR]。\n"
+                "镜头3：桌上有手帕@[杏色手帕PR]，旁边是包租金的手帕@[旧包租金手帕PR]。")
+        plan = review_asset_plan(queue, {"episodes": [1]}, text)
+        self.assertEqual({"旧包租金手帕PR", "诊室饭碗PR", "厅内茶杯PR"}, {x["reference"] for x in plan["protected"]})
+        self.assertEqual([("灶房铁锅PR", ["酒楼SC"])], [(x["reference"], x["alternatives"]) for x in plan["reuse_candidates"]])
+
     def test_cannot_group_unrelated_sets_and_quote_another_item(self):
         template = {"code": "existing_prop", "evidence": ["他握住那只茶杯"], "alternatives": ["青瓷杯PR"]}
         a = dict(template, id="a", scenes=["1-1"])

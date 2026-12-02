@@ -2,11 +2,11 @@
 name: gpt-image25-asset-workflow
 description: 接收本机或外机已锁定的导演文字包，按已确认风格和路线复用、生成、实审与返修引用图片。也响应独立“调用剧本生图”、单资产制作或修图。人物默认 Codex 原生 ImageGen，场景、道具可选即梦，站位图仅在本次启用时制作。
 metadata:
-  version: 2.9.4
-  humanoid_release: "2.2.6"
+  version: 2.9.5
+  humanoid_release: "2.2.7"
 ---
 
-# GPT_IMAGE25_ASSET_WORKFLOW V2.9.4
+# GPT_IMAGE25_ASSET_WORKFLOW V2.9.5
 
 ## Humanoid 项目出图
 
@@ -20,7 +20,7 @@ metadata:
 
 人物选角、旧图复用与实图验收读[首集选角与女主亮相](references/character_aesthetics.md#首集选角与女主亮相)。接手已审文字包时，沿用每个角色自己的五官、气质和首次亮相造型；多位重点人物同场，用已有候选并看。
 
-V5 接入时先核验包内资产取舍，再按已签身份和依赖复用或补图。实审时看固定构件在 SC 上是否有正确位置和操作状态，重点演员同场是否可辨、换装后是否仍像本人。图片实际拍不清时按原场退回对应项。V4 及更早包按各自接续合同处理。
+新 V6 包先核验角色本人的原文线索和拍得到的器物替代方案，再按已签身份和依赖复用或补图。问到他人的年龄、职业或客户群不能作为本人的年龄证据。实审时看固定构件在 SC 上是否有正确位置和操作状态，重点演员同场是否可辨、换装后是否仍像本人。图片实际拍不清时按原场退回对应项。已有 V5、V4 等文字包按签发版本核验。
 
 接收人物任务时按本人当前状态核对 `story_character_id`、`identity_id`、`age` / `age_stage`。仅当导演带入 `figure_profile=adult_glamour_female` 和该状态的 `figure_profile_reason`，并符合已定年龄范围，才使用对应造型。将本人当前年龄或已确认范围写进实际送模正文，每个换装状态均保留。对已选定的该档角色，按[五视图模板](templates/character/character_asset_prompt_template.md)分别写修长比例与自然丰满的胸型，按[实图检查](modules/17_quality_gate.md#实图检查)逐项验收该角色的代表母版，通过且获准采用后再出衍生图。普通职业、年龄不清、单凭“漂亮”或他人的年龄一律采用本人自然体态。明确选型与年龄冲突时回查原稿，先纠正导演台账和实际提示词再复核。
 

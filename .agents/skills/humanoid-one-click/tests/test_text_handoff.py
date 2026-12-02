@@ -135,6 +135,47 @@ class TestHandoff(unittest.TestCase):
         self.args.replace_sha256 = old["sha256"]
         self.assertEqual(handoff.freeze(self.args), receipt)
 
+    def test_v5_uses_its_signed_detectors_when_v6_requires_another_review(self):
+        handoff.freeze(self.args)
+        folder = self.args.output
+        previous = handoff.load(folder / handoff.MANIFEST)
+        previous["schema"] = handoff.SHOT_SCHEMA
+        (folder / handoff.MANIFEST).write_bytes(handoff.packed(previous))
+        digest = handoff.digest((folder / handoff.MANIFEST).read_bytes())
+        self.source.unlink()
+        with patch.object(handoff.quality, "inspect_review_sources",
+                          side_effect=AssertionError("V5 invoked the V6 editorial rules")), \
+             patch.object(handoff.prompts, "review_asset_plan",
+                          side_effect=AssertionError("V5 invoked the V6 asset rules")):
+            receipt = handoff.check_files(folder, digest)
+        self.assertEqual(receipt["state"], "TEXT_READY")
+        self.assertEqual(receipt["extended_review"], "NOT_RECORDED_UNDER_V6")
+
+    def test_v6_refuses_silent_time_jump_then_accepts_repaired_script(self):
+        changed = STORY.replace("木珠在柜外响了一声。", "木珠在柜外响了一声。将近两个钟头过去，街口的灯全灭了。")
+        self.story.write_bytes(changed.encode())
+        self.review_data["storyboard_sha256"] = handoff.digest(self.story.read_bytes())
+        self.file("review.json", self.review_data)
+        with self.assertRaisesRegex(ValueError, "未决镜头.*visual_space"):
+            handoff.freeze(self.args)
+        self.story.write_bytes(STORY.encode())
+        self.review_data["storyboard_sha256"] = handoff.digest(self.story.read_bytes())
+        self.file("review.json", self.review_data)
+        current = handoff.freeze(self.args)
+        self.assertEqual(current["extended_review"], "VERIFIED_UNDER_V6")
+        self.assertEqual(handoff.check_files(self.args.output, current["sha256"]), current)
+
+    def test_review_report_distinguishes_open_signoffs_and_rejects_outside_scope(self):
+        text = STORY.replace("木珠在柜外响了一声。", "循声回头。")
+        self.story.write_bytes(text.encode())
+        audit = handoff.quality.audit_markdown_file(self.story)
+        self.assertEqual((audit["status"], audit["mechanical_status"]), ("REVIEW_REQUIRED", "PASS"))
+        self.assertEqual(audit["independent_review"]["by_code"], {"sync_sound": 1})
+        details = handoff.quality.review_details(text, [1])
+        self.assertEqual(details["candidate_groups_by_code"], audit["independent_review"]["by_code"])
+        with self.assertRaisesRegex(ValueError, "超出输入"):
+            handoff.quality.review_details(text, [2])
+
     def test_moves_offline_and_validates_projected_assets_and_parent_only_master(self):
         record=handoff.freeze(self.args)
         self.assertEqual(record,handoff.freeze(self.args))

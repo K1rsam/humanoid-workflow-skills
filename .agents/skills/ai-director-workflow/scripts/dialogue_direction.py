@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+from decimal import Decimal
 import re
 from itertools import groupby
 
@@ -121,9 +122,13 @@ def finding(code, first, last=None, *, key="", **details):
                 **details) | {"end_line": (last or first)["line"]}
 
 
-def inspect_dialogue_direction(text: str) -> dict:
+def inspect_dialogue_direction(text: str, *, extended=True) -> dict:
     """Hard errors require correction; grouped editorial leads need a decision from the actual scene."""
+    from dialogue_beats import DialogueShot, add_dialogue_beats, timing
+
     errors, reviews, shots = [], [], []
+    beat_rows = []
+    clock = Decimal if extended else float
     episode, scene, fragment, span = 0, "", 0, None
     raw_execution = None
     for n, raw in enumerate(text.splitlines(), 1):
@@ -143,7 +148,7 @@ def inspect_dialogue_direction(text: str) -> dict:
         elif raw_execution is False:
             continue
         elif raw_execution is True and (match := FORMAL_DURATION.fullmatch(line)):
-            span = (0., float(match[1]))
+            span = (clock(0), clock(match[1]))
         elif raw_execution is True and re.fullmatch(r"\d+-\d+[A-Z]+", line):
             continue  # The direct area repeats the card ID after its full heading.
         elif match := SCENE.match(line):
@@ -151,7 +156,7 @@ def inspect_dialogue_direction(text: str) -> dict:
         elif match := FRAGMENT.match(line):
             fragment, span = int(match[1]), None
         elif match := TIMES.fullmatch(line):
-            span = (float(match[1]), float(match[2]))
+            span = (clock(match[1]), clock(match[2]))
         elif match := SHOT.match(line):
             number, body = int(match[1]), match[2]
             pos = at(episode, scene, fragment, number, n)
@@ -180,6 +185,8 @@ def inspect_dialogue_direction(text: str) -> dict:
                 frame = BARE_FRAME.fullmatch(lead) or ACTOR_FIRST_FRAME.fullmatch(lead)
                 bare = bool(frame and BARE_DELIVERY.fullmatch(frame["cue"]) and
                             not body[end:].strip("。！？ \t"))
+            if extended:
+                beat_rows.append(DialogueShot(pos, body, turns, timing(span)))
             shots.append((pos, bare, single, span))
             span = None
 
@@ -201,6 +208,8 @@ def inspect_dialogue_direction(text: str) -> dict:
                     reviews.append(finding("HUMANOID_RAPID_SINGLE_RUN_REVIEW", positions[0], positions[-1],
                                            shots=[p["location"] for p in positions],
                                            shot_lines=[p["line"] for p in positions], count=len(positions)))
+    literal_conflicts = len(errors)
+    beat_metrics = add_dialogue_beats(beat_rows, finding, reviews, errors) if extended else {}
     return {"hard_errors": errors, "review_candidates": reviews, "metrics": {
-        "shots": len(shots), "direction_only_singles": bare_total, "literal_conflicts": len(errors),
+        **beat_metrics, "shots": len(shots), "direction_only_singles": bare_total, "literal_conflicts": literal_conflicts,
         "review_groups": len(reviews)}}
