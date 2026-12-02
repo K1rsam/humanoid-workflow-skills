@@ -26,7 +26,8 @@ from shot_timing import project_segment_cap
 LEGACY_SCHEMA = "humanoid-text-handoff/v1"
 CAST_SCHEMA = "humanoid-text-handoff/v2"
 DESIGN_SCHEMA = "humanoid-text-handoff/v3"
-SCHEMA = "humanoid-text-handoff/v4"
+ACTION_SCHEMA = "humanoid-text-handoff/v4"
+SCHEMA = "humanoid-text-handoff/v5"
 CAST = "state/cast_coverage.json"
 MD, PROMPTS, INDEX = "分镜.md", "三库生图提示词.md", "资产集数索引.md"
 QUEUE, CONFIG, PLAN = "state/base_image_prompt_batch.json", "state/project_config.json", "state/layout_plan.json"
@@ -141,8 +142,13 @@ def check_external_refs(config, queue):
                 f"{row['reference']} 的指定实图依赖缺少来源哈希")
 
 
-def checked_reviews(records, parts, md_hash, src_hash, cast=None, *, direction_text=None):
-    direction = None if direction_text is None else direction_findings(direction_text, quality.inspect_dialogue_direction)
+def checked_reviews(records, parts, md_hash, src_hash, cast=None, *, direction_text=None, strict=True):
+    direction = None
+    if direction_text is not None:
+        inspectors = [quality.inspect_dialogue_direction]
+        if strict:
+            inspectors.append(quality.inspect_shot_evidence)
+        direction = direction_findings(direction_text, *inspectors)
     require(isinstance(records, list) and records, "缺少实际的导演独审结果")
     covered = set()
     clean = []
@@ -161,7 +167,7 @@ def checked_reviews(records, parts, md_hash, src_hash, cast=None, *, direction_t
                     f"人物出镜记录缺少同版独审或已变动，请复审第 {scope[0]} 至 {scope[-1]} 集并签 cast_sha256")
             signed["cast_sha256"] = row["cast_sha256"]
         if direction is not None:
-            choices = reviewed_choices(row, scope, direction)
+            choices = reviewed_choices(row, scope, direction, strict=strict)
             if choices:
                 signed["direction_review"] = choices
         clean.append(signed)
@@ -339,7 +345,7 @@ def check_files(folder, expected_hash=None, *, allow_legacy=False):
     legacy = info["schema"] == LEGACY_SCHEMA
     require(not legacy or allow_legacy, "旧文字包缺少原剧本逐镜人物核对。请从原稿补齐 cast_coverage.json，复审后以原包回执重新冻结。")
     previous = info["schema"] == CAST_SCHEMA
-    require(info["schema"] in (SCHEMA, DESIGN_SCHEMA, CAST_SCHEMA, LEGACY_SCHEMA) and info["state"]=="TEXT_READY" and info["image_status"]=="PENDING",
+    require(info["schema"] in (SCHEMA, ACTION_SCHEMA, DESIGN_SCHEMA, CAST_SCHEMA, LEGACY_SCHEMA) and info["state"]=="TEXT_READY" and info["image_status"]=="PENDING",
             "不是可接续的文字包")
     base={MD,PROMPTS,INDEX,QUEUE,CONFIG}
     if not legacy:
@@ -374,7 +380,7 @@ def check_files(folder, expected_hash=None, *, allow_legacy=False):
     checked_queue=queue_rows(queue,None,collect_usage(parts),cast=cast,resolve_design=not (previous or legacy))
     if not legacy:
         validate_cast_coverage(cast, storyboard, checked_queue, src["sha256"])
-        if info["schema"] == SCHEMA:
+        if info["schema"] in (ACTION_SCHEMA, SCHEMA):
             validate_action_bindings(cast, storyboard, checked_queue)
     check_external_refs(config, queue)
     require({r["reference"]:r for r in checked_queue} == {r["reference"]:r for r in queue},
@@ -383,8 +389,9 @@ def check_files(folder, expected_hash=None, *, allow_legacy=False):
     if PLAN in files:
         plan=load(folder/PLAN)
         check_plan(plan,(folder/MD).read_bytes(),folder,collect_usage(parts))
-    checked_reviews(info["reviews"], parts, files[MD], src["sha256"], cast,
-                    direction_text=storyboard if info["schema"] == SCHEMA else None)
+    reviews = checked_reviews(info["reviews"], parts, files[MD], src["sha256"], cast,
+                    direction_text=storyboard if info["schema"] in (ACTION_SCHEMA, SCHEMA) else None,
+                    strict=info["schema"] == SCHEMA)
     assets, pm, ix = describe(queue)
     require(info["assets"]==assets and pm==(folder/PROMPTS).read_bytes() and ix==(folder/INDEX).read_bytes(),
             "队列、三库提示词、索引或清单不一致")
@@ -393,10 +400,15 @@ def check_files(folder, expected_hash=None, *, allow_legacy=False):
         checks["cast_coverage"] = "PASS"
     if not (previous or legacy):
         checks["character_design"] = "PASS"
-    if info["schema"] == SCHEMA:
+    if info["schema"] in (ACTION_SCHEMA, SCHEMA):
         checks["source_asset_bindings"] = "PASS"
     if not (legacy or needs_design):
         check_prompt_batch(checked_queue,config)
+    if info["schema"] == SCHEMA:
+        checks["asset_plan_review"] = "PASS"
+        require(isinstance(info.get("asset_plan_review"), list), "V5 缺资产预审记录")
+        asset_plan = prompts.review_asset_plan(checked_queue, config, storyboard, cast=cast)
+        prompts.validate_asset_plan_review(asset_plan, info["asset_plan_review"])
     require(info["checks"] == checks,
             "文字验收未完成")
     state = "LEGACY_CAST_UNVERIFIED" if legacy else "LEGACY_DESIGN_UNVERIFIED" if needs_design else "TEXT_READY"
@@ -404,6 +416,19 @@ def check_files(folder, expected_hash=None, *, allow_legacy=False):
             "episodes":len(parts),"base_assets":len(queue),"batch":QUEUE,"config":CONFIG}
     if info["schema"] == DESIGN_SCHEMA:
         receipt["source_asset_review"] = "NOT_RECORDED_IN_V3"
+    if info["schema"] == SCHEMA:
+        # Each candidate ID has just been matched once by checked_reviews.
+        retained = sum(len(choice["ids"]) for row in reviews for choice in row.get("direction_review", []))
+        receipt["shot_review"] = {"candidate_groups": retained, "signed_retained": retained,
+                                  "open_groups": 0, "observed_hard_errors": 0}
+    else:
+        receipt["shot_review"] = "NOT_RECORDED_UNDER_V5"
+    if info["schema"] == SCHEMA:
+        receipt["asset_plan_review"] = {"reuse_candidates": len(asset_plan["reuse_candidates"]),
+                                        "casting_reviews": len(asset_plan["casting_reviews"]),
+                                        "open_groups": 0}
+    else:
+        receipt["asset_plan_review"] = "NOT_RECORDED_UNDER_V5"
     return receipt
 
 
@@ -419,6 +444,23 @@ def check_plan(plan, body, base, uses):
         if segment["layout_id"]:
             for ref in by_layout[segment["layout_id"]]["depends_on"]:
                 require(ref in uses and segment["episode"] in uses[ref], f"{segment['segment_id']} 站位图依赖与本集入画对象不符 {ref}")
+
+
+def working_queue(args, parts, cast):
+    registry = args.registry
+    if registry is None:
+        registry = next((p for p in (args.config.with_name("asset_context.json"), args.batch.with_name("asset_context.json"))
+                         if p.is_file()), None)
+    return queue_rows(load(args.batch), load(registry) if registry else None, collect_usage(parts), cast=cast)
+
+
+def preview_asset_plan(args):
+    text = args.storyboard.read_text(encoding="utf-8-sig")
+    parts = episode_parts(text)
+    cast = load(args.cast_coverage or args.config.with_name("cast_coverage.json"))
+    config = lock_config(load(args.config), load(args.choices) if args.choices else {},
+                         digest(args.source.read_bytes()), parts)
+    return prompts.review_asset_plan(working_queue(args, parts, cast), config, text, cast=cast)
 
 
 def build(args, folder):
@@ -449,11 +491,7 @@ def build(args, folder):
         payload[PLAN]=packed(plan)
     else:
         require(config["layout_workflow"]=="TEXT_ANCHOR", "已启用站位图，须提供导演完成的按需计划（可为零张）")
-    registry = args.registry
-    if registry is None:
-        registry = next((p for p in (args.config.with_name("asset_context.json"), args.batch.with_name("asset_context.json"))
-                         if p.is_file()), None)
-    queue=queue_rows(load(args.batch),load(registry) if registry else None,uses,cast=cast)
+    queue = working_queue(args, parts, cast)
     validate_cast_coverage(cast, text, queue, source_hash, source_path=args.source)
     validate_action_bindings(cast, text, queue, source_path=args.source, source_sha256=source_hash)
     payload[CAST] = packed(cast)
@@ -464,6 +502,13 @@ def build(args, folder):
     stats=quality.audit_markdown_file(folder/MD, cap=config["effective_card_cap"])
     require(stats["status"]=="PASS", "分镜文字审核失败 "+str(stats.get("doc_issues",[])[:4])+" "+str({k:v for k,v in stats.items() if k.endswith("_count") and v}))
     check_prompt_batch(queue,config)
+    plan = prompts.review_asset_plan(queue, config, text, cast=cast)
+    review_path = getattr(args, "asset_review", None)
+    if review_path is None:
+        default_review = args.config.with_name("asset_plan_review.json")
+        if default_review.is_file():
+            review_path = default_review
+    asset_choices = prompts.validate_asset_plan_review(plan, load(review_path) if review_path else [])
     assets,pm,ix=describe(queue)
     payload.update({PROMPTS:pm,INDEX:ix,QUEUE:packed(queue)})
     for name,data in payload.items():
@@ -472,8 +517,8 @@ def build(args, folder):
         (folder/name).parent.mkdir(exist_ok=True)
         (folder/name).write_bytes(data)
     info={"schema":SCHEMA,"state":"TEXT_READY","image_status":"PENDING","source":{"name":args.source.name,"sha256":source_hash},
-          "checks":{"director":"PASS","prompts":"PASS","independent_review":"PASS","cast_coverage":"PASS","character_design":"PASS","source_asset_bindings":"PASS"},"reviews":reviews,
-          "assets":assets, "files":{name:digest(data) for name,data in payload.items()}}
+          "checks":{"director":"PASS","prompts":"PASS","independent_review":"PASS","cast_coverage":"PASS","character_design":"PASS","source_asset_bindings":"PASS","asset_plan_review":"PASS"},"reviews":reviews,
+          "asset_plan_review":asset_choices, "assets":assets, "files":{name:digest(data) for name,data in payload.items()}}
     (folder/MANIFEST).write_bytes(packed(info))
     return check_files(folder)
 
@@ -558,10 +603,15 @@ def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     modes=parser.add_subparsers(dest="mode", required=True)
     make=modes.add_parser("freeze")
-    for key in ("storyboard","batch","config","source","output"):
-        make.add_argument("--"+key,required=True,type=Path)
-    for key in ("choices","registry","layout-plan","cast-coverage"):
-        make.add_argument("--"+key,type=Path)
+    preview = modes.add_parser("asset-plan", help="用与冻结相同的队列和配置列出资产审读候选")
+    for mode in (make, preview):
+        for key in ("storyboard", "batch", "config", "source"):
+            mode.add_argument("--" + key, required=True, type=Path)
+        for key in ("choices", "registry", "cast-coverage"):
+            mode.add_argument("--" + key, type=Path)
+    make.add_argument("--output", required=True, type=Path)
+    make.add_argument("--layout-plan", type=Path)
+    make.add_argument("--asset-review", type=Path, help="资产取舍记录，默认查找配置旁的 asset_plan_review.json")
     make.add_argument("--review",required=True,type=Path,action="append")
     make.add_argument("--replace-sha256",help="局部返修时精确标识可替换的上一版文字包")
     verify=modes.add_parser("verify")
@@ -578,6 +628,8 @@ def main(argv=None):
             result={"episodes":eps,"storyboard_sha256":scope_hash(episode_parts(args.storyboard.read_text(encoding="utf-8-sig")),eps)}
             if args.cast_coverage:
                 result["cast_sha256"] = cast_scope_hash(load(args.cast_coverage), eps)
+        elif args.mode=="asset-plan":
+            result = preview_asset_plan(args)
         elif args.mode=="freeze":
             result=freeze(args)
         else:

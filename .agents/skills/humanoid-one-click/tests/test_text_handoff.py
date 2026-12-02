@@ -48,9 +48,11 @@ class TestHandoff(unittest.TestCase):
                          asset_aspect_ratio="16:9",episodes=[1],aesthetic_direction="市井冬日写实",
                          reference_purpose="无外部素材",image_aesthetic_profile="project"))
         self.rows=[
-            dict(asset_id="C2",reference="掌柜冬装CH",age_stage="adult",depends_on=["掌柜母版CH"],prompt="身形敦实，棉袄，五官随已确认母版。"),
+            dict(asset_id="C2",reference="掌柜冬装CH",age_stage="adult",
+                 figure_profile_reason="柜台值班穿棉袄，承接掌柜核账的冬日戏。",depends_on=["掌柜母版CH"],prompt="身形敦实，棉袄，五官随已确认母版。"),
             dict(asset_id="S1",reference="柜台日间SC",depends_on=[],prompt="街边店铺的固定柜台，右侧木窗照入晨光。"),
-            dict(asset_id="C1",reference="掌柜母版CH",age_stage="adult",depends_on=[],prompt="掌柜，银灰短发，面部轮廓方正。"),
+            dict(asset_id="C1",reference="掌柜母版CH",age_stage="adult",
+                 figure_profile_reason="银灰短发与方脸锁定掌柜在柜台后的辨识度。",depends_on=[],prompt="掌柜，银灰短发，面部轮廓方正。"),
         ]
         self.batch=file("rows.json",self.rows)
         self.coverage=dict(schema="humanoid-cast/v1",action_bindings=[],source_sha256=handoff.digest(self.source.read_bytes()),
@@ -65,6 +67,73 @@ class TestHandoff(unittest.TestCase):
         self.review=file("review.json",self.review_data)
         self.args=Namespace(storyboard=self.story,config=self.config,choices=None,source=self.source,
                             review=[self.review],batch=self.batch,registry=None,layout_plan=None,output=self.root/"包")
+
+    def use_historical_cast_fields(self):
+        # Mimic the data that the V1/V2 queue formats could represent.
+        for row in self.rows:
+            row.pop("figure_profile_reason", None)
+        self.file("rows.json", self.rows)
+        key = "casting/掌柜冬装CH"
+        self.file("asset_plan_review.json", [dict(ids=[key], witness=key, excerpt="棉袄",
+                  reason="掌柜在柜后核账，按成年值班人的身份取敦实体形和棉袄。")])
+
+    def test_asset_plan_freeze_checks_current_witness_offline(self):
+        self.rows[0].update(age_stage="unknown", figure_profile_reason="")
+        self.file("rows.json", self.rows)
+        self.args.cast_coverage = None
+        plan = handoff.preview_asset_plan(self.args)
+        item, = plan["casting_reviews"]
+        with self.assertRaisesRegex(ValueError, "待复核"):
+            handoff.freeze(self.args)
+        observation = dict(ids=[item["id"]], witness=item["id"], excerpt="棉袄",
+                           reason="剧本只交代掌柜在柜后核账，确切年龄不详，以冬日值班棉袄保留身份。")
+        self.file("asset_plan_review.json", [observation])
+        receipt = handoff.freeze(self.args)
+        self.assertEqual(receipt["asset_plan_review"]["casting_reviews"], 1)
+        self.source.unlink()
+        self.assertEqual(handoff.check_files(self.args.output), receipt)
+        manifest = self.args.output / handoff.MANIFEST
+        data = handoff.load(manifest)
+        data["asset_plan_review"][0]["excerpt"] = "另一人物的长衫"
+        manifest.write_bytes(handoff.packed(data))
+        with self.assertRaisesRegex(ValueError, "摘"):
+            handoff.check_files(self.args.output)
+
+    def test_spatial_sound_review_is_bound_at_freeze_and_offline_receipt(self):
+        text = STORY.replace("木珠在柜外响了一声。", "循声回头。")
+        self.story.write_bytes(text.encode())
+        self.review_data["storyboard_sha256"] = handoff.digest(self.story.read_bytes())
+        self.file("review.json", self.review_data)
+        finding, = handoff.quality.inspect_shot_evidence(text)["review_candidates"]
+        self.assertEqual(finding["code"], "sync_sound")
+        with self.assertRaisesRegex(ValueError, "未决镜头"):
+            handoff.freeze(self.args)
+        self.review_data["direction_review"] = [
+            dict(ids=[finding["id"]], witness=finding["id"], excerpt="循声回头",
+                 reason="前缀已指明是柜外算盘声，听到才转头。")]
+        self.file("review.json", self.review_data)
+        receipt = handoff.freeze(self.args)
+        self.assertEqual(receipt["schema"], handoff.SCHEMA)
+        self.assertEqual(receipt["shot_review"], dict(candidate_groups=1, signed_retained=1,
+                                                       open_groups=0, observed_hard_errors=0))
+        folder = self.args.output
+        original = handoff.load(folder/handoff.MANIFEST)
+        tampered = copy.deepcopy(original)
+        tampered["reviews"][0]["direction_review"][0]["reason"] = "掌柜和伙计分属两个阵营。"
+        (folder/handoff.MANIFEST).write_bytes(handoff.packed(tampered))
+        with self.assertRaisesRegex(ValueError, "理由须回答"):
+            handoff.check_files(folder)
+        # V4 did not collect the new class of observation: use its signed contract.
+        previous = copy.deepcopy(original)
+        del previous["checks"]["asset_plan_review"], previous["asset_plan_review"]
+        previous["schema"] = handoff.ACTION_SCHEMA
+        del previous["reviews"][0]["direction_review"]
+        (folder/handoff.MANIFEST).write_bytes(handoff.packed(previous))
+        old = handoff.check_files(folder)
+        self.assertEqual(old["state"], "TEXT_READY")
+        self.assertEqual(old["shot_review"], "NOT_RECORDED_UNDER_V5")
+        self.args.replace_sha256 = old["sha256"]
+        self.assertEqual(handoff.freeze(self.args), receipt)
 
     def test_moves_offline_and_validates_projected_assets_and_parent_only_master(self):
         record=handoff.freeze(self.args)
@@ -191,6 +260,7 @@ class TestHandoff(unittest.TestCase):
         self.assertEqual(record["episodes"],2)
 
     def test_missing_coverage_blocks_freeze_and_legacy_can_be_replaced(self):
+        self.use_historical_cast_fields()
         self.file("cast_coverage.json",self.coverage).unlink()
         with self.assertRaisesRegex(ValueError,"cast_coverage"):
             handoff.freeze(self.args)
@@ -200,6 +270,7 @@ class TestHandoff(unittest.TestCase):
         old=handoff.load(out/handoff.MANIFEST)
         del old["files"][handoff.CAST],old["checks"]["cast_coverage"],old["checks"]["character_design"],old["checks"]["source_asset_bindings"]
         (out/handoff.CAST).unlink()
+        del old["checks"]["asset_plan_review"], old["asset_plan_review"]
         old["schema"]=handoff.LEGACY_SCHEMA
         (out/handoff.MANIFEST).write_bytes(handoff.packed(old))
         with self.assertRaisesRegex(ValueError,"旧文字包"):
@@ -296,12 +367,14 @@ class TestHandoff(unittest.TestCase):
             handoff.resolve_character_designs([parent,{**younger,"identity_id":"face","story_character_id":"other"}])
 
     def test_new_package_rechecks_prompts_offline_and_v2_is_recoverable(self):
+        self.use_historical_cast_fields()
         handoff.freeze(self.args)
         out=self.args.output
         with patch.object(handoff.prompts,"check_batch",return_value={"status":"FAIL","issues":[{"reference":"掌柜冬装CH","code":"REPAIR"}]}):
             with self.assertRaisesRegex(ValueError,"REPAIR"):
                 handoff.check_files(out)
         old=handoff.load(out/handoff.MANIFEST)
+        del old["checks"]["asset_plan_review"], old["asset_plan_review"]
         old["schema"]=handoff.CAST_SCHEMA
         del old["checks"]["character_design"],old["checks"]["source_asset_bindings"]
         (out/handoff.MANIFEST).write_bytes(handoff.packed(old))

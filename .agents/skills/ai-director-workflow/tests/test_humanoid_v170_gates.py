@@ -27,9 +27,9 @@ def codes(frags):
 
 
 class V231GateTests(unittest.TestCase):
-    def test_axis_coverage_required(self):
+    def test_simple_staging_needs_no_axis_keyword(self):
         self.assertNotIn("HUMANOID_AXIS_LOCK_MISSING", codes(build(axis=True)))
-        self.assertIn("HUMANOID_AXIS_LOCK_MISSING", codes(build(axis=False)))
+        self.assertNotIn("HUMANOID_AXIS_LOCK_MISSING", codes(build(axis=False)))
 
     def test_os_needs_closed_mouth_and_no_paren_residue(self):
         self.assertIn("HUMANOID_OS_MOUTH_CUE_MISSING",

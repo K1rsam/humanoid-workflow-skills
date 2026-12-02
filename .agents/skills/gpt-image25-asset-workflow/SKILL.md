@@ -2,11 +2,11 @@
 name: gpt-image25-asset-workflow
 description: 接收本机或外机已锁定的导演文字包，按已确认风格和路线复用、生成、实审与返修引用图片。也响应独立“调用剧本生图”、单资产制作或修图。人物默认 Codex 原生 ImageGen，场景、道具可选即梦，站位图仅在本次启用时制作。
 metadata:
-  version: 2.9.3
-  humanoid_release: "2.2.5"
+  version: 2.9.4
+  humanoid_release: "2.2.6"
 ---
 
-# GPT_IMAGE25_ASSET_WORKFLOW V2.9.3
+# GPT_IMAGE25_ASSET_WORKFLOW V2.9.4
 
 ## Humanoid 项目出图
 
@@ -19,6 +19,8 @@ metadata:
 角色、基础场景与独立道具在发给模型前，按 [生图入队前](../humanoid-one-click/references/image-rules.md#生图入队前) 编制提示词并用 [批次检查脚本](scripts/check_base_image_prompts.py) 全三库核对实际提交文本（自动拦截剧情原文/动作泄漏、模板空壳占位词、单人五视图左右写反及漏写左两栏无头裁切、**所有独立手持/不同人双物道具捆绑**、正向要求违禁红章/敏感国徽五角星章、正向要求低胸露沟暴露、以及对儿童/年长/乡村大妈/农村丑角误写性感曲线词；并核对导演明确选定且本人年龄已确认的造型、逐态衣橱与实际送模提示词）。独立调用、接续外机三库和返修同样使用本规则。
 
 人物选角、旧图复用与实图验收读[首集选角与女主亮相](references/character_aesthetics.md#首集选角与女主亮相)。接手已审文字包时，沿用每个角色自己的五官、气质和首次亮相造型；多位重点人物同场，用已有候选并看。
+
+V5 接入时先核验包内资产取舍，再按已签身份和依赖复用或补图。实审时看固定构件在 SC 上是否有正确位置和操作状态，重点演员同场是否可辨、换装后是否仍像本人。图片实际拍不清时按原场退回对应项。V4 及更早包按各自接续合同处理。
 
 接收人物任务时按本人当前状态核对 `story_character_id`、`identity_id`、`age` / `age_stage`。仅当导演带入 `figure_profile=adult_glamour_female` 和该状态的 `figure_profile_reason`，并符合已定年龄范围，才使用对应造型。将本人当前年龄或已确认范围写进实际送模正文，每个换装状态均保留。对已选定的该档角色，按[五视图模板](templates/character/character_asset_prompt_template.md)分别写修长比例与自然丰满的胸型，按[实图检查](modules/17_quality_gate.md#实图检查)逐项验收该角色的代表母版，通过且获准采用后再出衍生图。普通职业、年龄不清、单凭“漂亮”或他人的年龄一律采用本人自然体态。明确选型与年龄冲突时回查原稿，先纠正导演台账和实际提示词再复核。
 

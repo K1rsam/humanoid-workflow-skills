@@ -7,7 +7,9 @@ import argparse
 from collections import defaultdict
 import json
 import re
+import sys
 from pathlib import Path
+from asset_plan_review import review_asset_plan, validate_asset_plan_review
 
 
 REFERENCE = re.compile(r"[^\[\]@\r\n]+(?:CH|SC|PR)")
@@ -566,13 +568,32 @@ def check_batch(batch: object, *, allow_bundled_props: bool = False, aesthetic_p
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("batch", type=Path, help="JSON array with reference and actual prompt fields")
+    parser.add_argument("--asset-plan", action="store_true", help="只读预览当前文字队列的低频资产与重点身份，不提交生成")
+    parser.add_argument("--storyboard", type=Path, help="现行分镜 MD，默认批次的上级项目目录/分镜.md")
+    parser.add_argument("--project-config", type=Path, help="默认批次同目录的 project_config.json")
+    parser.add_argument("--cast", type=Path, help="默认优先读取批次同目录的 cast_coverage.json")
+    parser.add_argument("--registry", type=Path, help="未冻结的导演工作区可指定资产登记以解析真实母版与选角")
     parser.add_argument("--allow-bundled-props", action="store_true", help="Downgrade bundled prop check to warning (legacy audits only)")
     parser.add_argument("--aesthetic-profile", choices=("period_idol", "project"), default="period_idol",
                         help="Use project for a different locked visual style; technical checks apply to both")
     args = parser.parse_args()
     try:
+        if args.asset_plan:
+            # Reuse the same canonization as freeze when working on a draft batch.
+            sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "humanoid-one-click" / "scripts"))
+            import text_handoff as handoff
+            storyboard = (args.storyboard or args.batch.parent.parent / "分镜.md").read_text(encoding="utf-8-sig")
+            config = handoff.load(args.project_config or args.batch.parent / "project_config.json")
+            cast_path = args.cast or args.batch.parent / "cast_coverage.json"
+            cast = handoff.load(cast_path) if args.cast or cast_path.is_file() else None
+            queue = handoff.load(args.batch)
+            if args.registry or any("required_for_episodes" not in row for row in queue):
+                registry = handoff.load(args.registry) if args.registry else None
+                queue = handoff.queue_rows(queue, registry, handoff.collect_usage(handoff.episode_parts(storyboard)), cast=cast)
+            print(json.dumps(review_asset_plan(queue, config, storyboard, cast=cast), ensure_ascii=False, indent=2))
+            return 0
         result = check_batch(json.loads(args.batch.read_text(encoding="utf-8-sig")), allow_bundled_props=args.allow_bundled_props, aesthetic_profile=args.aesthetic_profile)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, KeyError, TypeError) as exc:
         result = {"status": "FAIL", "checked": 0, "issues": [{"code": "BATCH_READ_ERROR", "detail": str(exc)}]}
     print(json.dumps(result, ensure_ascii=False))
     return 0 if result["status"] == "PASS" else 1

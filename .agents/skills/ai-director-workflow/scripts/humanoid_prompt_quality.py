@@ -4,9 +4,11 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
+from decimal import Decimal
 from pathlib import Path
 
 from dialogue_direction import inspect_dialogue_direction
+from shot_evidence import DECL, has_spatial_anchor, inspect_shot_evidence
 
 
 OPENING = "全程无BGM，无字幕。"
@@ -16,11 +18,6 @@ STATION_FRAMING = re.compile(r"摄影机(?!\s*(?:守|在|位于|置于|固定在
 SHOT_LINE = re.compile(r"(?m)^镜头[ \t]*(\d+)[ \t]*[：:][ \t]*([^\r\n]*)")
 POSITION_PLACEHOLDER = re.compile(
     r"开镜位置待确认|剧本未指定左右|尚未入画（开镜位置待确认）|待确认|待补|TBD|TODO"
-)
-SOUND_CUE_PATTERN = re.compile(
-    r"同期声|环境声|环境音|底噪|原声|声场|脚步声|风声|雨声|雪声|水声|门声|拍桌|呼吸声|喘息|"
-    r"衣料声|纸声|碗筷|碰撞声|轻响|蝉鸣|虫鸣|汽笛|钟声|敲击声|广播声|车轮声|轮轨|"
-    r"远声|短响|灶声|袖布声|声响|响声|蹄声|铃声|水响|木响|呼哨|擦过短响|低响"
 )
 LITERAL_TEXT = (
     r'“[^”\r\n]*”|‘[^’\r\n]*’|「[^」\r\n]*」|『[^』\r\n]*』|"[^"\r\n]*"'
@@ -75,7 +72,6 @@ DAY_SC = re.compile(r"日间|白天|午后|上午|晨间|晴日|晌午")
 DUSK_SC = re.compile(r"傍晚|黄昏|日落|薄暮|暮色")
 NUMBER_TOKEN = re.compile(r"\d[\d,，]*(?:[.．]\d+)?")
 # V2.31.0 gates
-AXIS_LOCK = re.compile(r"轴线|画左|画右")
 OS_SHOT = re.compile(r"（OS）|\(OS\)|\bOS[：:]|内心独白|心声|内心[^，。“]{0,4}[：:]")
 OS_CLOSED = re.compile(r"闭口|不张嘴|嘴唇不动|双唇紧闭|抿着嘴|未开口|没有开口|唇未动|嘴未动")
 OS_PAREN_RESIDUE = re.compile(r"（OS）[：:]|\(OS\)[：:]")
@@ -114,6 +110,10 @@ ABSENT_ITEM_ACTION = {
 }
 RENDERED_TEXT_BEFORE = re.compile(r"(?:写着|印着|刻着|标着|写有|印有|刻有|显示着?|贴着|挂着|题着|招牌上|牌匾上|门头上?|横幅上?|屏幕文字|屏幕内容|手机内容|UI文字)[^，。；：:]{0,2}[：:]?\s*$")
 RENDERED_TEXT_AFTER = re.compile(r"(?:字样|几个字|等字|的字)")
+
+
+def shot_seconds(start: str, end: str) -> float:
+    return float(Decimal(end) - Decimal(start))
 
 
 def _spoken_number_length(token: str) -> int:
@@ -325,7 +325,7 @@ def collect_speech_rate_stats(fragment_texts: list[str]) -> dict:
     slow_review: list[tuple[float, str]] = []
     for fidx, frag in enumerate(fragment_texts, 1):
         for m in TIMED_SHOT_PAIR.finditer(frag):
-            dur = round(float(m[2]) - float(m[1]), 2)
+            dur = shot_seconds(m[1], m[2])
             if dur <= 0:
                 continue
             body = m[4]
@@ -360,16 +360,17 @@ def collect_speech_rate_stats(fragment_texts: list[str]) -> dict:
 
 def collect_v231_findings(fragment_texts: list[str]) -> dict:
     """Axis coverage, OS mouth cues, non-visual wording, shot density, composite speakers, punchline offscreen."""
-    locks = []
+    lock_count = anchored = 0
     os_missing, os_residue, nonvisual, dense_hard, dense_review, punch_review = [], [], [], [], [], []
     abstract_hits = 0
     shot_count = 0
     composite_speaker_frags: dict[tuple[str, str], set[int]] = {}
     composite_no_pointer = []
     for fidx, frag in enumerate(fragment_texts, 1):
-        for line in frag.splitlines():
-            if m := POSITION_LOCK_LINE.match(line.strip()):
-                locks.append(bool(AXIS_LOCK.search(m[2])))
+        lock_lines = [m[2] for m in POSITION_LOCK_LINE.finditer(frag)]
+        lock_count += bool(lock_lines)
+        aliases = [m[1] for line in frag.splitlines() if (m := DECL.match(line.strip())) and m[3] == "CH"]
+        anchored += any(has_spatial_anchor(line, aliases) for line in lock_lines)
         for res in OS_PAREN_RESIDUE.finditer(frag):
             os_residue.append(f"片段{fidx}: {frag[max(0, res.start() - 20):res.end() + 10]}")
         aliases = COMPOSITE_ALIAS.findall(frag)
@@ -380,7 +381,7 @@ def collect_v231_findings(fragment_texts: list[str]) -> dict:
                     composite_no_pointer.append(f"片段{fidx}: {alias}@[{board}CH]")
         for m in TIMED_SHOT_PAIR.finditer(frag):
             shot_count += 1
-            dur = float(m[2]) - float(m[1])
+            dur = shot_seconds(m[1], m[2])
             body = m[4]
             prose = VISUAL_TEXT_TOKEN.sub(lambda t: t[0] if t["name"] is not None else "", body)
             label = f"片段{fidx} 镜头{m[3]} ({round(dur, 2)}s): {body[:70]}"
@@ -401,9 +402,9 @@ def collect_v231_findings(fragment_texts: list[str]) -> dict:
                     punch_review.append(label)
     recurring = {f"{a}@[{b}CH]": len(v) for (a, b), v in composite_speaker_frags.items() if len(v) >= 2}
     return {
-        "axis_locks": len(locks),
-        "axis_covered": sum(locks),
-        "axis_coverage_pct": round(100 * sum(locks) / max(len(locks), 1), 1),
+        "axis_locks": lock_count,
+        "axis_covered": anchored,
+        "axis_coverage_pct": round(100 * anchored / max(len(fragment_texts), 1), 1),
         "os_missing_closed_mouth": os_missing,
         "os_paren_residue": os_residue,
         "non_visual_words": nonvisual,
@@ -572,13 +573,6 @@ def audit_document_quality(shot_bodies: list[str], fragment_texts: list[str]) ->
 
     if len(fragment_texts) >= 20:
         v = collect_v231_findings(fragment_texts)
-        if v["axis_locks"] >= 20 and v["axis_coverage_pct"] < 95.0:
-            issues.append({
-                "code": "HUMANOID_AXIS_LOCK_MISSING",
-                "axis_coverage_pct": v["axis_coverage_pct"],
-                "required_min_pct": 95.0,
-                "detail": "站位锁定须写本段机位轴线及画左/画右地标",
-            })
         if v["abstract_per_100_shots"] > 6.0:
             issues.append({
                 "code": "HUMANOID_ABSTRACT_DEMEANOR_DENSE",
@@ -625,21 +619,11 @@ def audit_document_quality(shot_bodies: list[str], fragment_texts: list[str]) ->
             "detail": "≤4 秒镜头出现 ≥4 个具名人物，须拆镜或减少同框主体",
         })
 
-    if len(fragment_texts) >= 20:
-        sound_fragments = sum(1 for frag in fragment_texts if SOUND_CUE_PATTERN.search(frag))
-        if sound_fragments / len(fragment_texts) < 0.95:
-            issues.append({
-                "code": "HUMANOID_SYNC_SOUND_SPARSE",
-                "fragments_with_sound": sound_fragments,
-                "total_fragments": len(fragment_texts),
-                "coverage_pct": round(100 * sound_fragments / len(fragment_texts), 1),
-                "required_min_pct": 95.0,
-            })
     single_shot_long = 0
     shot_durs: list[float] = []
     for frag in fragment_texts:
         ranges = SHOT_TIME_RANGE.findall(frag)
-        durs = [float(b) - float(a) for a, b in ranges if float(b) > float(a)]
+        durs = [shot_seconds(a, b) for a, b in ranges if float(b) > float(a)]
         shot_durs.extend(durs)
         if len(durs) == 1 and durs[0] >= 12.0:
             single_shot_long += 1
@@ -817,8 +801,9 @@ def audit_markdown_file(path: Path, facts: dict | None = None, waivers: dict | N
     top5 = ctr.most_common(5)
     uniq_pct = round(100 * len(ctr) / max(len(clauses), 1), 2)
     top5_pct = round(100 * sum(c for _, c in top5) / max(len(clauses), 1), 2)
-    snd_frags = sum(1 for f in frags if SOUND_CUE_PATTERN.search(f))
-    all_durs = [float(b) - float(a) for f in frags for a, b in SHOT_TIME_RANGE.findall(f) if float(b) > float(a)]
+    evidence = inspect_shot_evidence(text)
+    snd_frags = evidence["metrics"]["specific_sound_fragments"]
+    all_durs = [shot_seconds(a, b) for f in frags for a, b in SHOT_TIME_RANGE.findall(f) if float(b) > float(a)]
     over_10s = sum(1 for d in all_durs if d > 10.0)
     over_7s = sum(1 for d in all_durs if d > 7.0)
     avg_dur = round(sum(all_durs) / max(len(all_durs), 1), 2)
@@ -857,6 +842,8 @@ def audit_markdown_file(path: Path, facts: dict | None = None, waivers: dict | N
             "uniq_clause_ratio": uniq_pct,
             "top5_clause_share": top5_pct,
             "sound_fragments": snd_frags,
+            "sound_in_shots": evidence["metrics"]["sound_in_shots"],
+            "specific_sound_in_prefix": evidence["metrics"]["specific_sound_in_prefix"],
             "sound_coverage_pct": round(100 * snd_frags / max(len(frags), 1), 1),
             "dialogue_shots_ge10": sr["dialogue_shots_ge10"],
             "avg_dialogue_cps_ge18": sr["avg_cps_ge18"],
@@ -864,7 +851,9 @@ def audit_markdown_file(path: Path, facts: dict | None = None, waivers: dict | N
             "over_7_cps_shots": sr["over_7_cps_count"],
             "over_6_5_cps_pct": sr["over_6_5_cps_pct"],
             "slow_review_shots": sr["slow_review_count"],
-            "axis_coverage_pct": v231["axis_coverage_pct"],
+            "spatial_anchor_fragments": v231["axis_covered"],
+            "spatial_anchor_detection_pct": v231["axis_coverage_pct"],
+            "spatial_anchor_note": "站位行中可辨识人、物与地标关系的片段检出下限；按全段数计算，仅供抽读。",
             "abstract_per_100_shots": v231["abstract_per_100_shots"],
             "non_visual_word_hits": len(v231["non_visual_words"]),
             "os_missing_closed_mouth": len(v231["os_missing_closed_mouth"]),
@@ -882,6 +871,7 @@ def audit_markdown_file(path: Path, facts: dict | None = None, waivers: dict | N
         "physical_contradictions_count": len(physical_contradictions),
         "time_of_day_mismatches_count": len(tod_mismatches),
         "review_only": {
+            "shot_evidence_candidates": evidence["metrics"]["candidate_counts"],
             "dialogue_direction_group_count": len(direction["review_candidates"]),
             "dusk_day_scene_reuse_count": len(dusk_reviews),
             "slow_dialogue_shots_count": sr["slow_review_count"],
@@ -898,6 +888,7 @@ def audit_markdown_file(path: Path, facts: dict | None = None, waivers: dict | N
         },
         "doc_issues": doc_issues,
         "samples": {
+            "shot_evidence_candidates": evidence["review_candidates"][:5],
             "dialogue_direction_groups": direction["review_candidates"][:5],
             "lock_placeholders": lock_placeholders[:5],
             "opening_state_conflicts": opening_conflicts[:5],
@@ -931,7 +922,12 @@ def main() -> int:
     parser.add_argument("--facts", type=Path, help="实图外观表 JSON：{\"角色名状态CH\": {\"absent\": [\"帽\", \"眼镜\"], \"summary\": \"...\"}}")
     parser.add_argument("--waivers", type=Path, help="门禁豁免 JSON：{\"HUMANOID_RECURRING_SPEAKER_ON_COMPOSITE\": \"原因\"}，仅限需补图才能解决的门禁")
     parser.add_argument("--direction-details", action="store_true", help="输出对白演法硬错、模板与连续短镜的完整复审名单")
+    parser.add_argument("--shot-evidence-details", action="store_true", help="列出镜内时空、站位和声音的完整定位与复核依据")
     args = parser.parse_args()
+    if args.shot_evidence_details:
+        report = inspect_shot_evidence(args.markdown.read_text(encoding="utf-8-sig"))
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return int(bool(report["hard_errors"]))
     if args.direction_details:
         direction = inspect_dialogue_direction(args.markdown.read_text(encoding="utf-8-sig"))
         print(json.dumps(direction, ensure_ascii=False, indent=2))
