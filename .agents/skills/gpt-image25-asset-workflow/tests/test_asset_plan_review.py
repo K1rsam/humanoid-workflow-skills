@@ -18,6 +18,15 @@ def decision(item, excerpt, reason):
 
 
 class AssetPlanTests(unittest.TestCase):
+    def test_fixture_in_one_source_scene_with_multiple_settings(self):
+        queue = [row(ref, [51]) for ref in ("药田SC", "后窗SC", "后窗开关PR")]
+        md = ("51-1\n场景：场景-药田、场景-后窗\n片段1\n药田是@[药田SC]。\n镜头1：菜畦空着。\n"
+              "片段2\n后窗是@[后窗SC]。\n镜头1：她摸墙上的开关@[后窗开关PR]。\n")
+        def candidates(text):
+            return review_asset_plan(queue, {"episodes": [51]}, text)["reuse_candidates"]
+        self.assertEqual(["后窗SC"], candidates(md)[0]["alternatives"])
+        self.assertEqual([], candidates(md.replace("菜畦空着", "墙上有个开关@[后窗开关PR]")))
+
     def test_numerators_and_retention_are_distinct(self):
         queue = [row("旧屋SC", [], [2, 3]), row("旧屋夜SC", [2], depends_on=["旧屋SC"]),
                  row("旧屋晨SC", [3], depends_on=["旧屋SC"]), row("旧屋开关PR", [2]),

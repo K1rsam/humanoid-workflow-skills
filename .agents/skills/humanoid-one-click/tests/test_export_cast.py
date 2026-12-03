@@ -1,9 +1,12 @@
 """The actual final-export CLI must reconcile people before it can write anything."""
+import contextlib
+import io
 import json
 from pathlib import Path
 import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 
 import test_text_handoff as fixtures
 
@@ -30,6 +33,49 @@ class CastExport(unittest.TestCase):
     def raw(self, *flags):
         return self.cli(self.f.story, "--cast-coverage", self.f.root / "cast_coverage.json",
                         "--batch", self.f.batch, "--original", self.f.source, *flags)
+
+    def test_raw_export_reads_original_scene_ids(self):
+        self.f.set_numbered_original()
+        self.f.file("locked.md", fixtures.STORY.replace("\n1-1\n", "\n1-4\n"))
+        code, result = self.raw("--verify-only")
+        self.assertNotEqual(code, 0)
+        self.assertIn("源场序", result["error"])
+        self.assertFalse(self.out.exists())
+
+    def test_frozen_export_refuses_projection_scene_change_before_publication(self):
+        import export_delivery as export
+        f = self.f
+        f.set_numbered_original()
+        fixtures.handoff.freeze(f.args)
+        f.source.unlink()
+        render = export.project_markdown
+
+        def introduce_scene(*args):
+            text, refs = render(*args)
+            return text.replace("\n1-1\n", "\n1-1\n1-4\n"), refs
+        argv = [str(SCRIPT), "--source", str(f.args.output / fixtures.handoff.MD), "--manifest",
+                str(self.manifest), "--title", "掌柜", "--output", str(self.out)]
+        for flags in (["--verify-only"], []):
+            error = io.StringIO()
+            with (
+                patch.object(export, "project_markdown", side_effect=introduce_scene),
+                patch.object(sys, "argv", argv + flags),
+                contextlib.redirect_stderr(error),
+            ):
+                self.assertEqual(export.main(), 1)
+            self.assertIn("最终渲染", json.loads(error.getvalue())["error"])
+        self.assertFalse(self.out.exists())
+
+    def test_signed_v7_without_original_compares_legacy_headings(self):
+        import export_delivery as export
+        f = self.f
+        original = fixtures.STORY + '\n掌柜：“这里是旧回执的引号。\n'
+        cast = export.CastInputs({}, [], "0" * 64, None, "", "", None, "project")
+        packet = {"schema": fixtures.handoff.FEATURED_SCHEMA}
+        self.assertEqual(export.check_rendered_scene_order(original, original, cast, packet, None),
+                         "NOT_RECORDED_UNDER_V8")
+        with self.assertRaisesRegex(ValueError, "最终渲染"):
+            export.check_rendered_scene_order(original, original + "1-4\n", cast, packet, None)
 
     def test_missing_evidence_blocks_cap_only_and_publish(self):
         (self.f.root / "cast_coverage.json").unlink()

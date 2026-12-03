@@ -16,10 +16,9 @@ from zipfile import BadZipFile
 
 from extract_docx_text_for_workflow import extract
 from humanoid_prompt_quality import SHOT_LINE, TIMED_SHOT_PAIR
+from source_scene_order import EP, NUM, number, source_heading_rows
 
 
-NUM = r"[0-9零〇一二两三四五六七八九十百千]+"
-EP = re.compile(rf"^(?:#{{1,6}}\s*)?第\s*({NUM})\s*集(?:[\s《（(：:—\-].*)?$")
 NUMBERED = re.compile(r"^(?:#{1,6}\s*)?(\d+)\s*[-－—.]\s*(\d+)(?=$|[\s:：、，,｜|]).*$")
 LOCAL_SCENE = re.compile(rf"^(?:#{{1,6}}\s*)?(?:场景|场次|SCENE)\s*({NUM})(?:[\s:：、，,｜|].*)?$", re.I)
 META = re.compile(r"^(?:(?:场景|地点|时间|人物|在场人物|出场人物|角色|出场角色|场地|时空|场次信息)\s*[:：]|(?:在场|本场发声)[　 \t:：])")
@@ -33,22 +32,6 @@ def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def number(token: str) -> int:
-    if token.isdigit():
-        return int(token)
-    digits = dict(zip("零一二三四五六七八九〇两", (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 2)))
-    total = current = 0
-    for char in token:
-        if char in digits:
-            current = current * 10 + digits[char]
-        elif char in "十百千":
-            total += (current or 1) * {"十": 10, "百": 100, "千": 1000}[char]
-            current = 0
-        else:
-            raise ValueError(f"集场号混用数制 {token}")
-    return total + current
-
-
 def source_index(path: Path, default_episode: int | None) -> dict:
     raw = path.read_bytes()
     if path.suffix.lower() == ".docx":
@@ -60,36 +43,17 @@ def source_index(path: Path, default_episode: int | None) -> dict:
     if not body.strip():
         raise ValueError("正本正文为空")
     lines = body.splitlines()
-    headings, episodes = {}, []
-    active = None
-    for line_no, line in enumerate(lines, 1):
-        s = line.strip()
-        ep, scene, local = EP.fullmatch(s), NUMBERED.fullmatch(s), LOCAL_SCENE.fullmatch(s)
-        if ep:
-            ident = number(ep[1])
-        elif scene:
-            ident = int(scene[1])
-        else:
-            if local:
-                headings[line_no] = s
-            continue
-        if ident != active or ep:
-            if episodes and ident <= episodes[-1][0]:
-                raise ValueError(f"第{line_no}行集号倒序或重复 {s}，核对正本")
-            episodes.append((ident, line_no, bool(ep)))
-            active = ident
-        if scene:
-            headings[line_no] = line
-    if not episodes:
-        if default_episode is None or default_episode < 1:
-            raise ValueError("正本没有集号或集-场编号，请使用已确认范围的 --default-episode N")
-        episodes.append((default_episode, 1, False))
-
+    episodes = source_heading_rows(body, default_episode)
     result = []
-    for i, (ident, start, explicit) in enumerate(episodes):
-        end = episodes[i + 1][1] - 1 if i + 1 < len(episodes) else len(lines)
+    for i, episode in enumerate(episodes):
+        ident, start = episode["episode"], episode["line"]
+        if i and ident <= episodes[i - 1]["episode"]:
+            raise ValueError(f"第{start}行集号倒序或重复，核对正本")
+        explicit = bool(EP.fullmatch(lines[start - 1].strip().lstrip("#").strip().strip("*").strip()))
+        end = episodes[i + 1]["line"] - 1 if i + 1 < len(episodes) else len(lines)
         body_start = start + int(explicit)
-        marks = [n for n in range(body_start, end + 1) if n in headings] or [None]
+        ids_by_line = {s["line"]: s["id"] for s in episode["scenes"]}
+        marks = list(ids_by_line) or [None]
         scenes = []
         for j, head_line in enumerate(marks):
             # Material before an explicit first scene still belongs to this source range.
@@ -107,11 +71,12 @@ def source_index(path: Path, default_episode: int | None) -> dict:
             exclude = {e["line"] for e in meta} | {head_line}
             first_content = next((n for n in range(first, last + 1) if n not in exclude and lines[n - 1].strip()), None)
             scenes.append({"ordinal": j + 1, "start": first, "end": last,
-                           "heading_line": head_line, "heading": headings.get(head_line), "metadata": meta,
+                           "heading_line": head_line, "heading": lines[head_line-1] if head_line else None,
+                           "source_scene_id": ids_by_line.get(head_line), "metadata": meta,
                            "first_content_line": first_content, "first_content": lines[first_content - 1] if first_content else None})
         result.append({"episode": ident, "line": start, "explicit": explicit, "scenes": scenes})
     return {"schema": CURRENT_SCHEMA, "source_sha256": digest(raw), "line_count": len(lines),
-            "before_first_episode_lines": episodes[0][1] - 1, "episodes": result}
+            "before_first_episode_lines": episodes[0]["line"] - 1, "episodes": result}
 
 
 def assemble_boundary(episode: int, text: str, last: bool) -> str:

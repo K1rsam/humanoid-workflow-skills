@@ -47,6 +47,7 @@ class CastInputs:
     queue_sha256: str
     registry: Path | None
     aesthetic_profile: str
+    episode_scope: list | str | None = None
 
 
 def load_skill_module(relative_path: str):
@@ -222,13 +223,13 @@ def read_cast_inputs(args, config, records) -> CastInputs:
                                        queue_path.with_name("asset_context.json")) if path.is_file()), None)
     return CastInputs(json.loads(ledger_data.decode("utf-8-sig")), json.loads(queue_data.decode("utf-8-sig")),
                       source_sha, original, transaction.digest(ledger_data), transaction.digest(queue_data),
-                      registry, config.get("image_aesthetic_profile", "project"))
+                      registry, config.get("image_aesthetic_profile", "project"), config.get("episodes"))
 
 
-def check_frozen_cast_inputs(source_path: Path, source_bytes: bytes, cast: CastInputs) -> dict | None:
+def check_frozen_cast_inputs(source_path: Path, source_bytes: bytes, cast: CastInputs) -> tuple[dict | None, dict | None]:
     """If exporting a portable package, consume exactly its reviewed inputs."""
     if source_path.name != "分镜.md" or not (source_path.parent / "handoff.json").is_file():
-        return
+        return None, None
     import text_handoff as handoff
     folder = source_path.parent
     raw = (folder / handoff.MANIFEST).read_bytes()
@@ -239,7 +240,38 @@ def check_frozen_cast_inputs(source_path: Path, source_bytes: bytes, cast: CastI
             or info["files"].get(handoff.CAST) != cast.ledger_sha256
             or info["files"].get(handoff.QUEUE) != cast.queue_sha256):
         raise ValueError("当前基础分镜、原文指纹、出镜证据或生图队列与已冻结文字包不一致，请复核后重新冻结")
-    return receipt
+    return receipt, info.get("source_scene_order") if info["schema"] == handoff.SCHEMA else None
+
+
+def check_rendered_scene_order(base_md, rendered_md, cast, packet, witness):
+    """Guard the bytes about to be published, after catalog and layout projection."""
+    import text_handoff as handoff
+    from source_scene_order import storyboard_scene_order
+
+    if packet is not None and packet["schema"] != handoff.SCHEMA and cast.original is None:
+        # Old signed SoulInk packets used standalone episode and scene headings.
+        # Preserve every occurrence without applying the V8 screenplay parser to
+        # prose or quotations that these packets never agreed to validate.
+        headings = re.compile(r"^(?:第\d+集|\d+-\d+[A-Za-z]?)[ \t]*\r?$", re.MULTILINE)
+        if headings.findall(rendered_md) != headings.findall(base_md):
+            raise ValueError("最终渲染改变了旧签稿中的集号、场号或物理场序")
+        return "NOT_RECORDED_UNDER_V8"
+    if storyboard_scene_order(rendered_md) != storyboard_scene_order(base_md):
+        raise ValueError("最终渲染改变了定稿中的集号、场号或物理场序")
+    base_scope = sorted(handoff.episode_parts(base_md))
+    scope = handoff.episodes(cast.episode_scope) if cast.episode_scope is not None else base_scope
+    if scope != base_scope:
+        raise ValueError("最终导出集范围与导演配置不一致")
+    if cast.original is not None:
+        authoritative = handoff.build_source_scene_order(cast.original, cast.source_sha256, scope)
+        if witness is not None and witness != authoritative:
+            raise ValueError("原剧本的场序证据与冻结记录不符")
+        witness = authoritative
+    if witness is None:
+        raise ValueError("最终导出缺少原剧本场序证据")
+    handoff.verify_scene_order(witness, rendered_md, cast.source_sha256, scope)
+    method = "VERIFIED_FROM_ORIGINAL" if cast.original else "VERIFIED_FROM_V8_WITNESS"
+    return handoff.scene_order_receipt(witness, method)
 
 
 def collect_referenced_images(references: list[str], images: dict[str, ApprovedImage]) -> list[ApprovedImage]:
@@ -346,7 +378,8 @@ def main() -> int:
         markdown, references = project_markdown(lines, fragments, cap, quality, video_aspect_ratio,
                                                 quality.load_waivers(args.gate_waivers), facts)
         cast = read_cast_inputs(args, config, records)
-        packet = check_frozen_cast_inputs(args.source, source, cast)
+        packet, scene_witness = check_frozen_cast_inputs(args.source, source, cast)
+        scene_review = check_rendered_scene_order(source.decode("utf-8-sig"), markdown, cast, packet, scene_witness)
         packet_sha = packet["sha256"] if packet else None
         sys.path.insert(0, str(SKILLS / "ai-director-workflow" / "scripts"))
         from cast_coverage import validate_cast_coverage
@@ -362,7 +395,7 @@ def main() -> int:
         images = index_approved_images(manifest, args.manifest.parent, layout_report, records)
         cast_images = records.validate_cast_images(manifest, cast.ledger, design_queue, require_approved=True,
                                                  manifest_base=args.manifest.parent,
-                                                 current_casting=packet is None or packet["schema"] == handoff.SCHEMA)
+                                                 current_casting=packet is None or packet["schema"] in handoff.FEATURED_SCHEMAS)
         selected = collect_referenced_images(references, images)
         md_name = f"{title}_全剧提示词_最终版.md"
         md_bytes = markdown.encode("utf-8")
@@ -372,6 +405,7 @@ def main() -> int:
             "unique_references": len(references),
             "images": len(selected),
             "layout_images": len(layout_report["verified_files"]) if layout_report is not None else 0,
+            "source_scene_order": scene_review,
             "cast_coverage": coverage,
             "cast_images": cast_images,
             "cast_coverage_sha256": cast.ledger_sha256,

@@ -21,6 +21,7 @@ import check_base_image_prompts as prompts
 import humanoid_prompt_quality as quality
 from cast_coverage import validate_cast_coverage
 from source_asset_bindings import validate_action_bindings
+from source_scene_order import build_source_scene_order, check_source_scene_order
 from shot_timing import project_segment_cap
 from featured_casting import validate_featured_casting
 from legacy_v5 import asset_plan_review as v5_asset_plan
@@ -32,7 +33,9 @@ DESIGN_SCHEMA = "humanoid-text-handoff/v3"
 ACTION_SCHEMA = "humanoid-text-handoff/v4"
 SHOT_SCHEMA = "humanoid-text-handoff/v5"
 EXTENDED_SCHEMA = "humanoid-text-handoff/v6"
-SCHEMA = "humanoid-text-handoff/v7"
+FEATURED_SCHEMA = "humanoid-text-handoff/v7"
+SCHEMA = "humanoid-text-handoff/v8"
+FEATURED_SCHEMAS = (FEATURED_SCHEMA, SCHEMA)
 CAST = "state/cast_coverage.json"
 MD, PROMPTS, INDEX = "分镜.md", "三库生图提示词.md", "资产集数索引.md"
 QUEUE, CONFIG, PLAN = "state/base_image_prompt_batch.json", "state/project_config.json", "state/layout_plan.json"
@@ -64,14 +67,18 @@ def packed(obj):
     return (json.dumps(obj, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode()
 
 
-def load(path):
+def parse_json(data):
     def unique(pairs):
         out = {}
         for key, value in pairs:
             require(key not in out, f"重复 JSON 字段 {key}")
             out[key] = value
         return out
-    return json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=unique)
+    return json.loads(data.decode("utf-8-sig"), object_pairs_hook=unique)
+
+
+def load(path):
+    return parse_json(path.read_bytes())
 
 
 def portable(value):
@@ -151,7 +158,7 @@ def checked_reviews(records, parts, md_hash, src_hash, cast=None, *, direction_t
                     inspections=None):
     direction = None
     if direction_text is not None:
-        if schema in (EXTENDED_SCHEMA, SCHEMA):
+        if schema in (EXTENDED_SCHEMA, FEATURED_SCHEMA, SCHEMA):
             reports = inspections if inspections is not None else quality.inspect_review_sources(direction_text)
             direction = index_direction_reports(direction_text, reports.values())
         else:
@@ -344,18 +351,29 @@ def check_prompt_batch(queue, config, *, current_casting=True):
     return report
 
 
-def check_files(folder, expected_hash=None, *, allow_legacy=False):
+def verify_scene_order(witness, storyboard, source_hash, scope):
+    issues = check_source_scene_order(witness, storyboard, source_hash, scope)
+    require(not issues, "源场序核验失败：" + "；".join(issues[:8]))
+
+
+def scene_order_receipt(witness, status):
+    rows = witness["episodes"]
+    return {"status": status, "numbered_episodes": sum(bool(row["scenes"]) for row in rows),
+            "unnumbered_episodes": [row["episode"] for row in rows if not row["scenes"]]}
+
+
+def check_files(folder, expected_hash=None, *, allow_legacy=False, original=None):
     # Only follow the fixed package layout. The receiving computer never opens paths from project metadata.
     manifest = folder / MANIFEST
     require(folder.resolve()==folder.absolute() and not manifest.is_symlink(), "交接包根目录或清单不能重定向")
     raw = manifest.read_bytes()
     if expected_hash:
         require(digest(raw)==expected_hash.lower(), "文字包与交接回执的 SHA-256 不符")
-    info=load(manifest)
+    info=parse_json(raw)
     legacy = info["schema"] == LEGACY_SCHEMA
     require(not legacy or allow_legacy, "旧文字包缺少原剧本逐镜人物核对。请从原稿补齐 cast_coverage.json，复审后以原包回执重新冻结。")
     previous = info["schema"] == CAST_SCHEMA
-    require(info["schema"] in (SCHEMA, EXTENDED_SCHEMA, SHOT_SCHEMA, ACTION_SCHEMA, DESIGN_SCHEMA, CAST_SCHEMA, LEGACY_SCHEMA) and info["state"]=="TEXT_READY" and info["image_status"]=="PENDING",
+    require(info["schema"] in (SCHEMA, FEATURED_SCHEMA, EXTENDED_SCHEMA, SHOT_SCHEMA, ACTION_SCHEMA, DESIGN_SCHEMA, CAST_SCHEMA, LEGACY_SCHEMA) and info["state"]=="TEXT_READY" and info["image_status"]=="PENDING",
             "不是可接续的文字包")
     base={MD,PROMPTS,INDEX,QUEUE,CONFIG}
     if not legacy:
@@ -382,6 +400,19 @@ def check_files(folder, expected_hash=None, *, allow_legacy=False):
     parts=episode_parts(storyboard)
     require(episodes(config["episodes"])==sorted(parts), "包内范围不符")
     require(lock_config(config, {}, src["sha256"], parts)==config, "包内开工配置缺失或冲突")
+    scene_review = "NOT_RECORDED_UNDER_V8"
+    if info["schema"] == SCHEMA or original is not None:
+        scope = episodes(config["episodes"])
+        if original is not None:
+            witness = build_source_scene_order(original, src["sha256"], scope)
+            if info["schema"] == SCHEMA:
+                require(witness == info.get("source_scene_order"), "原剧本的场序证据与冻结记录不符")
+        else:
+            witness = info.get("source_scene_order")
+        verify_scene_order(witness, storyboard, src["sha256"], scope)
+        require(sorted(row["episode"] for row in witness["episodes"]) == scope, "源场序证据覆盖集数与冻结范围不符")
+        method = "VERIFIED_FROM_ORIGINAL" if original is not None else "VERIFIED_FROM_V8_WITNESS"
+        scene_review = scene_order_receipt(witness, method)
     portable(config)
     cast = None if legacy else load(folder/CAST)
     needs_design = previous and any(row["reference"].endswith("CH") and prompts.is_single_character(
@@ -390,9 +421,9 @@ def check_files(folder, expected_hash=None, *, allow_legacy=False):
     checked_queue=queue_rows(queue,None,collect_usage(parts),cast=cast,resolve_design=not (previous or legacy))
     if not legacy:
         validate_cast_coverage(cast, storyboard, checked_queue, src["sha256"])
-        if info["schema"] in (ACTION_SCHEMA, SHOT_SCHEMA, EXTENDED_SCHEMA, SCHEMA):
+        if info["schema"] in (ACTION_SCHEMA, SHOT_SCHEMA, EXTENDED_SCHEMA, FEATURED_SCHEMA, SCHEMA):
             validate_action_bindings(cast, storyboard, checked_queue)
-    if info["schema"] == SCHEMA:
+    if info["schema"] in FEATURED_SCHEMAS:
         validate_featured_casting(config, checked_queue, cast)
     check_external_refs(config, queue)
     require({r["reference"]:r for r in checked_queue} == {r["reference"]:r for r in queue},
@@ -402,7 +433,7 @@ def check_files(folder, expected_hash=None, *, allow_legacy=False):
         plan=load(folder/PLAN)
         check_plan(plan,(folder/MD).read_bytes(),folder,collect_usage(parts))
     reviews = checked_reviews(info["reviews"], parts, files[MD], src["sha256"], cast,
-                    direction_text=storyboard if info["schema"] in (ACTION_SCHEMA, SHOT_SCHEMA, EXTENDED_SCHEMA, SCHEMA) else None,
+                    direction_text=storyboard if info["schema"] in (ACTION_SCHEMA, SHOT_SCHEMA, EXTENDED_SCHEMA, FEATURED_SCHEMA, SCHEMA) else None,
                     schema=info["schema"])
     assets, pm, ix = describe(queue)
     require(info["assets"]==assets and pm==(folder/PROMPTS).read_bytes() and ix==(folder/INDEX).read_bytes(),
@@ -412,11 +443,11 @@ def check_files(folder, expected_hash=None, *, allow_legacy=False):
         checks["cast_coverage"] = "PASS"
     if not (previous or legacy):
         checks["character_design"] = "PASS"
-    if info["schema"] in (ACTION_SCHEMA, SHOT_SCHEMA, EXTENDED_SCHEMA, SCHEMA):
+    if info["schema"] in (ACTION_SCHEMA, SHOT_SCHEMA, EXTENDED_SCHEMA, FEATURED_SCHEMA, SCHEMA):
         checks["source_asset_bindings"] = "PASS"
     if not (legacy or needs_design):
-        check_prompt_batch(checked_queue, config, current_casting=info["schema"] == SCHEMA)
-    if info["schema"] in (SHOT_SCHEMA, EXTENDED_SCHEMA, SCHEMA):
+        check_prompt_batch(checked_queue, config, current_casting=info["schema"] in FEATURED_SCHEMAS)
+    if info["schema"] in (SHOT_SCHEMA, EXTENDED_SCHEMA, FEATURED_SCHEMA, SCHEMA):
         checks["asset_plan_review"] = "PASS"
         require(isinstance(info.get("asset_plan_review"), list), "缺资产预审记录")
         reviewer = v5_asset_plan if info["schema"] == SHOT_SCHEMA else prompts
@@ -426,23 +457,24 @@ def check_files(folder, expected_hash=None, *, allow_legacy=False):
             "文字验收未完成")
     state = "LEGACY_CAST_UNVERIFIED" if legacy else "LEGACY_DESIGN_UNVERIFIED" if needs_design else "TEXT_READY"
     receipt = {"schema":info["schema"],"state":state,"image_status":"PENDING","sha256":digest(raw),
-            "episodes":len(parts),"base_assets":len(queue),"batch":QUEUE,"config":CONFIG}
+            "episodes":len(parts),"base_assets":len(queue),"batch":QUEUE,"config":CONFIG,
+            "source_scene_order":scene_review}
     if info["schema"] == DESIGN_SCHEMA:
         receipt["source_asset_review"] = "NOT_RECORDED_IN_V3"
-    if info["schema"] in (SHOT_SCHEMA, EXTENDED_SCHEMA, SCHEMA):
+    if info["schema"] in (SHOT_SCHEMA, EXTENDED_SCHEMA, FEATURED_SCHEMA, SCHEMA):
         # Each candidate ID has just been matched once by checked_reviews.
         retained = sum(len(choice["ids"]) for row in reviews for choice in row.get("direction_review", []))
         receipt["shot_review"] = {"candidate_groups": retained, "signed_retained": retained,
                                   "open_groups": 0, "observed_hard_errors": 0}
     else:
         receipt["shot_review"] = "NOT_RECORDED_UNDER_V5"
-    if info["schema"] in (SHOT_SCHEMA, EXTENDED_SCHEMA, SCHEMA):
+    if info["schema"] in (SHOT_SCHEMA, EXTENDED_SCHEMA, FEATURED_SCHEMA, SCHEMA):
         receipt["asset_plan_review"] = {"reuse_candidates": len(asset_plan["reuse_candidates"]),
                                         "casting_reviews": len(asset_plan["casting_reviews"]),
                                         "open_groups": 0}
     else:
         receipt["asset_plan_review"] = "NOT_RECORDED_UNDER_V5"
-    receipt["extended_review"] = "VERIFIED_UNDER_V6" if info["schema"] in (EXTENDED_SCHEMA, SCHEMA) else "NOT_RECORDED_UNDER_V6"
+    receipt["extended_review"] = "VERIFIED_UNDER_V6" if info["schema"] in (EXTENDED_SCHEMA, FEATURED_SCHEMA, SCHEMA) else "NOT_RECORDED_UNDER_V6"
     return receipt
 
 
@@ -484,13 +516,16 @@ def build(args, folder):
     source_hash=digest(args.source.read_bytes())
     text=body.decode("utf-8-sig")
     parts=episode_parts(text)
+    config=lock_config(load(args.config),load(args.choices) if args.choices else {},source_hash,parts)
+    scope = episodes(config["episodes"])
+    witness = build_source_scene_order(args.source, source_hash, scope)
+    verify_scene_order(witness, text, source_hash, scope)
     cast_path = getattr(args, "cast_coverage", None) or args.config.with_name("cast_coverage.json")
     require(cast_path.is_file(), "缺少导演按原稿登记的 state/cast_coverage.json；先补查出镜人物，再冻结文字包。")
     cast = load(cast_path)
     inspections = quality.inspect_review_sources(text)
     reviews=checked_reviews([load(p) for p in args.review],parts,digest(body),source_hash,cast,
                             direction_text=text, inspections=inspections)
-    config=lock_config(load(args.config),load(args.choices) if args.choices else {},source_hash,parts)
     layout.validate_source(text)
     lines,fragments=layout.source_fragments(text)
     for seg in fragments:
@@ -537,7 +572,7 @@ def build(args, folder):
         (folder/name).write_bytes(data)
     info={"schema":SCHEMA,"state":"TEXT_READY","image_status":"PENDING","source":{"name":args.source.name,"sha256":source_hash},
           "checks":{"director":"PASS","prompts":"PASS","independent_review":"PASS","cast_coverage":"PASS","character_design":"PASS","source_asset_bindings":"PASS","asset_plan_review":"PASS"},"reviews":reviews,
-          "asset_plan_review":asset_choices, "assets":assets, "files":{name:digest(data) for name,data in payload.items()}}
+          "source_scene_order":witness, "asset_plan_review":asset_choices, "assets":assets, "files":{name:digest(data) for name,data in payload.items()}}
     (folder/MANIFEST).write_bytes(packed(info))
     return check_files(folder)
 
@@ -636,6 +671,7 @@ def main(argv=None):
     verify=modes.add_parser("verify")
     verify.add_argument("folder",type=Path)
     verify.add_argument("--expect-sha256")
+    verify.add_argument("--original", type=Path, help="可选，用同一份原剧本额外复验场序，包括已签旧包")
     scope=modes.add_parser("scope-hash",help="计算一批实际独审集数的分镜正文摘要")
     scope.add_argument("storyboard",type=Path)
     scope.add_argument("episodes",help="如 6-10")
@@ -652,7 +688,7 @@ def main(argv=None):
         elif args.mode=="freeze":
             result=freeze(args)
         else:
-            result=check_files(args.folder.absolute(),args.expect_sha256)
+            result=check_files(args.folder.absolute(),args.expect_sha256,original=args.original)
     except (OSError,ValueError,TypeError,KeyError,UnicodeError,AttributeError) as err:
         print(json.dumps({"status":"FAIL","error":str(err)},ensure_ascii=False),file=sys.stderr)
         return 1

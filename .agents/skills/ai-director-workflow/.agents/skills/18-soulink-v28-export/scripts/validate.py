@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Validate the shape of a standalone standardized-script Markdown handoff.
 
-This checks only the delivered file. It cannot establish whether the source
-script, its fragments, or its asset extraction are complete or faithful.
+With --source, also compare the delivered scene sequence to the original script.
 """
 
 from __future__ import annotations
@@ -15,7 +14,7 @@ import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "scripts"))
-from humanoid_prompt_quality import STATION_FRAMING, without_literal_text
+from humanoid_prompt_quality import STATION_FRAMING, episode_scope, without_literal_text
 
 
 SECTIONS = (
@@ -200,7 +199,7 @@ def _references(value: str, field: str, line: Line,
 
 
 def _validate_compact_body(body: list[Line], duration_value: str, allowed_people: list[str],
-                           errors: list[Diagnostic], scene_name: str | None = None) -> None:
+                           errors: list[Diagnostic], scene_name: str | None = None) -> str | None:
     if not body:
         return
     visual_lines = {line.number: without_literal_text(line.text) for line in body}
@@ -354,6 +353,8 @@ def _validate_compact_body(body: list[Line], duration_value: str, allowed_people
             handle_name, suffix = tag_match.groups()
             alias = (character_aliases if suffix == "CH" else scene_aliases).get(handle_name)
             if alias is None:
+                if suffix == "SC":
+                    errors.append(Diagnostic(line.number, f"此片段使用了绑定行以外的场景 {handle_name}SC"))
                 continue
             visible_start = tag_match.start() - len(alias)
             if visible_start < 0 or controls[visible_start:tag_match.start()] != alias:
@@ -426,6 +427,9 @@ def _validate_compact_body(body: list[Line], duration_value: str, allowed_people
         match = DURATION.fullmatch(duration_value)
         if match and Decimal(match.group(1)) != expected_start:
             errors.append(Diagnostic(shot_lines[-1].number, "最后一个时间段终点必须等于片段总时长"))
+    if len(scene_bindings) == 1:
+        return scene_bindings[0].removeprefix("场景-")
+    return None
 
 
 def _script(lines: list[Line], errors: list[Diagnostic]) -> dict[str, dict[str, int]]:
@@ -457,12 +461,13 @@ def _script(lines: list[Line], errors: list[Diagnostic]) -> dict[str, dict[str, 
             if shot_episode != episode or shot_index < 1:
                 errors.append(Diagnostic(shot_line.number, "分镜编号应与当前集一致，且从正整数开始"))
             if shot_line.text in shots:
-                errors.append(Diagnostic(shot_line.number, "分镜编号重复"))
+                errors.append(Diagnostic(shot_line.number, "场号重复；若正本确实复用该号，请保留原场号和次序，按源行区分复核后再交付，禁止改号过审"))
             shots.add(shot_line.text)
             shot_count += 1
             index += 1
             allowed_people: list[str] = []
-            scene_name: str | None = None
+            scene_names: list[str] = []
+            used_scenes: list[str] = []
             for field in REFERENCE_FIELDS:
                 result = _field(lines, index, field, errors, lines[index - 1])
                 if result is None:
@@ -472,7 +477,11 @@ def _script(lines: list[Line], errors: list[Diagnostic]) -> dict[str, dict[str, 
                 if field == "人物":
                     allowed_people = [name.removeprefix("角色-") for name in _split_names(value, field, lines[index - 1], errors)]
                 elif field == "场景":
-                    scene_name = value.removeprefix("场景-")
+                    scene_line = lines[index - 1]
+                    names = _split_names(value, field, scene_line, errors)
+                    if len(names) > 1 and any(not name.startswith("场景-") for name in names):
+                        errors.append(Diagnostic(scene_line.number, "多项场景清单须逐项带“场景-”并以顿号分隔"))
+                    scene_names = [name.removeprefix("场景-") for name in names]
             fragment_count = 0
             while (index < len(lines) and _episode_number(lines[index].text) is None
                    and SHOT.fullmatch(lines[index].text) is None):
@@ -524,12 +533,17 @@ def _script(lines: list[Line], errors: list[Diagnostic]) -> dict[str, dict[str, 
                 if index == body_start:
                     errors.append(Diagnostic(body_header.number, "“片段正文：”后至少需要正文"))
                 else:
-                    _validate_compact_body(
-                        lines[body_start:index], duration_value, allowed_people, errors,
-                        scene_name=scene_name,
-                    )
+                    bound = _validate_compact_body(lines[body_start:index], duration_value, allowed_people, errors)
+                    if bound is not None and bound not in used_scenes:
+                        used_scenes.append(bound)
+                        if bound not in scene_names:
+                            errors.append(Diagnostic(body_header.number, f"本片段SC未列入本场“场景：”清单 {bound}"))
             if fragment_count == 0:
                 errors.append(Diagnostic(shot_line.number, "每个分镜至少需要一个片段"))
+            elif used_scenes != scene_names:
+                unused = [name for name in scene_names if name not in used_scenes]
+                detail = f"；无片段使用 {unused}" if unused else ""
+                errors.append(Diagnostic(shot_line.number, f"本场“场景：”须按各片段SC首见顺序去重列全{detail}"))
         if shot_count == 0:
             errors.append(Diagnostic(episode_line.number, "每集至少需要一个分镜"))
     return references
@@ -775,20 +789,31 @@ def validate_text(text: str) -> list[Diagnostic]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="校验SoulInk单区标准化剧本 Markdown 格式")
     parser.add_argument("file", type=Path, help="要校验的 UTF-8 Markdown 文件")
+    parser.add_argument("--source", type=Path, help="原剧本 DOCX 或 UTF-8 TXT/MD，核对源场号和顺序")
+    parser.add_argument("--episodes", type=episode_scope, help="已确认范围，如 51 或 1-150；默认取正本全部集数")
     args = parser.parse_args(argv)
+    if args.episodes and not args.source:
+        parser.error("--episodes 需配合 --source 指定正本")
     try:
         content = args.file.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeError) as exc:
         print(f"无法读取 Markdown 文件：{exc}", file=sys.stderr)
         return 2
     errors = validate_text(content)
+    if args.source:
+        from source_scene_order import check_against_source
+        try:
+            errors.extend(Diagnostic(1, issue) for issue in check_against_source(args.source, content, args.episodes))
+        except (OSError, ValueError) as exc:
+            print(f"原剧本场序核对失败：{exc}", file=sys.stderr)
+            return 1
     if errors:
         for error in errors[:20]:
             print(error, file=sys.stderr)
         if len(errors) > 20:
             print(f"另有 {len(errors) - 20} 处错误", file=sys.stderr)
         return 1
-    print("格式校验通过；仍需人工核对原稿覆盖和内容准确性。")
+    print("格式及原剧本场序校验通过。" if args.source else "格式校验通过。正式验收须以 --source 核对原剧本场序。")
     return 0
 
 

@@ -43,20 +43,31 @@ FIXTURE_BASIS = re.compile(r"位置|方位|跨场|墙|门|窗|过道|开灯|关�
 
 def shot_context(storyboard):
     """Read physical shots, excluding card rosters, declarations, prefixes and textual blocking."""
-    uses, scenes, shots = defaultdict(dict), defaultdict(list), defaultdict(list)
+    uses, settings, shots = defaultdict(dict), defaultdict(set), defaultdict(list)
     scene = None
+    roster, bound = [], None
     for line in storyboard.splitlines():
         if match := SCENE.fullmatch(line):
             scene = match[1].replace("－", "-")
+            roster, bound = [], None
         elif scene and line.startswith(("场景：", "场景:")):
             names = re.split(r"[、，,]", line[3:])
-            scenes[scene] = [name.strip().removeprefix("场景-").removesuffix("SC") + "SC"
-                             for name in names if name.strip()]
+            roster = [name.strip().removeprefix("场景-").removesuffix("SC") + "SC" for name in names if name.strip()]
+        elif re.fullmatch(r"片段\s*\d+", line.strip()):
+            bound = None
+        elif declaration := re.fullmatch(r"[^@\[\]]+是@\[([^\[\]]+SC)\]。", line.strip()):
+            bound = declaration[1]
         elif scene and (shot := SHOT.match(line)):
             body = line[shot.end():]
             visible = SPOKEN.sub(lambda m: " " * len(m[0]), body)
+            physical_scene = bound if bound in roster else None
+            if not bound and len(roster) == 1:
+                physical_scene = roster[0]  # Legacy board with a single scene and no binding row.
             for hit in HANDLE.finditer(visible):
                 ref = hit[1]
+                if ref.endswith("PR"):
+                    # A fixture can be absorbed only into its actual shot location.
+                    settings[scene, ref].add(physical_scene)
                 # Limit action evidence to the target mention, excluding other tagged
                 # props and roles. Preserve separate appearances within the same scene.
                 start = max(visible.rfind(sep, 0, hit.start()) for sep in "，。；：") + 1
@@ -77,7 +88,7 @@ def shot_context(storyboard):
                     start = visible.rfind("。", 0, hit.start()) + 1
                     stop = visible.find("。", hit.end())
                     uses[ref][scene] = HANDLE.sub("", body[start:stop if stop >= 0 else None]).strip()
-    return uses, scenes, shots
+    return uses, settings, shots
 
 
 def character_excerpt(row):
@@ -267,16 +278,19 @@ def review_asset_plan(queue, config, storyboard, *, cast=None):
             continue
         stem = ref[:-2]
         scene = locations[0]
+        settings = scene_assets[scene, ref]
+        physical_scene = next(iter(settings)) if len(settings) == 1 else None
         if FIXTURE.search(stem):
             code = "scene_fixture"
-            alternatives = [r for r in scene_assets[scene] if r in rows]
+            alternatives = [physical_scene] if physical_scene in rows else []
         elif family := HOUSEHOLD.search(stem):
             code = "existing_prop"
             alternatives = [r for r in household[FAMILY_BY_ENDING[family[1]]] if r != ref]
             if not alternatives and SCENE_DRESSING.search(family[1]) and any(
                     STATIC.search(x) for x in list(uses[ref].values()) + actions[ref]):
                 term = DRESSING_TERM[FAMILY_BY_ENDING[family[1]]]
-                alternatives = [r for r in scene_assets[scene] if r in rows and term in rows[r].get("prompt", "")]
+                alternatives = ([physical_scene] if physical_scene in rows and
+                                term in rows[physical_scene].get("prompt", "") else [])
                 code = "scene_fixture"
         else:
             continue

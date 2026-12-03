@@ -720,7 +720,7 @@ def check_package_cast(manifest, folder, *, require_approved, manifest_base=None
     return validate_cast_images(manifest, text_handoff.load(coverage),
                                 text_handoff.load(folder / text_handoff.QUEUE),
                                 require_approved=require_approved, manifest_base=manifest_base,
-                                current_casting=receipt["schema"] == text_handoff.SCHEMA)
+                                current_casting=receipt["schema"] in text_handoff.FEATURED_SCHEMAS)
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)

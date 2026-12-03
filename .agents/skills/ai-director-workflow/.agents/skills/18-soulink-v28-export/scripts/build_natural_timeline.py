@@ -13,6 +13,7 @@ from collections import defaultdict
 from collections import Counter
 from decimal import Decimal
 from functools import lru_cache
+from itertools import groupby
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "scripts"))
@@ -20,7 +21,7 @@ from apply_layout_bindings_v2_26 import render_catalog
 from cast_coverage import validate_cast_coverage
 from humanoid_prompt_quality import (
     CATEGORY_PREFIX, STATION_FRAMING, VISUAL_TEXT_TOKEN, audit_position_lock,
-    audit_shot, rewrite_visual_text, with_opening, without_literal_text,
+    audit_shot, episode_scope, rewrite_visual_text, with_opening, without_literal_text,
 )
 from qa_cinematic_decision_contract_v2_21_1 import evaluate_project as evaluate_cinematic_decisions
 from shot_timing import (
@@ -214,6 +215,33 @@ def render_fragment_binding_lines(fragment: dict, scene: dict) -> list[str]:
     return lines
 
 
+def locked_card_location(scene: dict, direct: str) -> str:
+    """Read the card's fixed-anchor or visible scene handles before falling back to the source scene."""
+    names = unique([name.removeprefix("场景-")
+                    for name, suffix in TAG.findall(without_literal_text(direct)) if suffix == "SC"])
+    if len(names) > 1:
+        raise ValueError(f"{scene['id']} 同一正式卡出现多个SC {names}，请核对卡内实际场景")
+    return names[0] if names else str(scene.get("location") or "")
+
+
+def fragment_scene(scene: dict, fragment: dict) -> dict:
+    """Use the fragment's approved SC without changing its source scene ID."""
+    locations = fragment.get("assets", {}).get("scenes")
+    if locations is None:
+        return scene  # Legacy single-location compiled record.
+    if not isinstance(locations, list) or len(locations) != 1 or not isinstance(locations[0], str) or not locations[0].strip():
+        raise ValueError(f"{scene['id']} 每个片段必须有一个已确认的场景SC")
+    context = scene
+    if locations[0] != scene.get("location"):
+        # Names, set geometry and lighting of the source scene do not describe its cutaway.
+        context = {k: v for k, v in scene.items() if k not in (
+            "scene_display_name", "location_display_name", "display_name",
+            "topology", "foreground", "background", "lighting_profile", "_lighting_profile", "atom_uids",
+        )}
+        context["location"] = locations[0]
+    return {**context, **{k: fragment[k] for k in ("period", "interior", "atom_uids") if k in fragment}}
+
+
 def project_display_title(project: Path, project_config: dict) -> str:
     """Return a clean screenplay title instead of a technical project slug."""
     raw = str(
@@ -241,35 +269,39 @@ def render_storyboard_document(compiled_scenes: list[dict], title: str, *, human
     timeline_count = 0
     for compiled in compiled_scenes:
         scene = compiled["scene"]
+        contexts = [fragment_scene(scene, fragment) for fragment in compiled["fragments"]]
+        locations = unique([str(context.get("location") or "待确认") for context in contexts])
+        if len(locations) > 1:
+            locations = ["场景-" + name.removeprefix("场景-") for name in locations]
         episode = int(scene["episode"])
         if episode != previous_episode:
             parts.append(f"第{episode}集\n")
             previous_episode = episode
         parts.extend([
             f"{scene['id']}\n",
-            f"场景：{scene.get('location') or '待确认'}\n",
+            f"场景：{render_names(locations)}\n",
             f"人物：{render_names(list(compiled.get('people') or []))}\n",
             f"道具：{render_names(unique(list(scene.get('props') or [])))}\n",
         ])
-        period = str(scene.get("period") or "待确认")
-        interior = str(scene.get("interior") or "待确认")
-        for fragment_index, fragment in enumerate(compiled["fragments"], 1):
-            aliases = fragment_character_aliases(fragment, scene)
+        for fragment_index, (fragment, context) in enumerate(zip(compiled["fragments"], contexts), 1):
+            period = str(context.get("period") or "待确认")
+            interior = str(context.get("interior") or "待确认")
+            aliases = fragment_character_aliases(fragment, context)
             parts.extend([
                 f"片段{fragment_index}\n",
                 f"时长：{fragment['duration']}秒\n",
                 f"{period} {interior}\n",
                 "片段正文：\n",
             ])
-            parts.extend(render_fragment_binding_lines(fragment, scene))
-            parts.append(f"前缀：{render_visible_prefix(fragment['prefix'], scene)}\n")
+            parts.extend(render_fragment_binding_lines(fragment, context))
+            parts.append(f"前缀：{render_visible_prefix(fragment['prefix'], context)}\n")
             station = render_visible_asset_mentions(fragment["station"], aliases)
-            parts.append(f"站位锁定：{render_visible_scene_mentions(station, scene)}\n")
+            parts.append(f"站位锁定：{render_visible_scene_mentions(station, context)}\n")
             for shot_number, item in enumerate(fragment["timeline"], 1):
                 prompt = render_visible_asset_mentions(item["prompt"], aliases)
                 parts.extend([
                     f"{format_seconds(item['start'])}-{format_seconds(item['end'])}秒：\n",
-                    f"镜头{shot_number}：{render_visible_scene_mentions(prompt, scene)}\n",
+                    f"镜头{shot_number}：{render_visible_scene_mentions(prompt, context)}\n",
                 ])
                 timeline_count += 1
             fragment_count += 1
@@ -415,7 +447,9 @@ def build_asset_generation_prompts(
     prop_scenes: dict[str, list[dict]] = defaultdict(list)
     for compiled in compiled_scenes:
         scene = compiled["scene"]
-        scene_rows[str(scene.get("location") or "")].append(scene)
+        for fragment in compiled.get("fragments") or [{}]:
+            context = fragment_scene(scene, fragment)
+            scene_rows[str(context.get("location") or "")].append(context)
         for base, asset in zip(scene.get("cast", []), scene.get("cast_assets", [])):
             character_scenes[str(asset)].append((scene, str(base)))
         for asset in compiled.get("people", []):
@@ -1335,6 +1369,8 @@ def main() -> int:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--qa", type=Path, required=True)
     parser.add_argument("--runtime-manifest", type=Path, required=True)
+    parser.add_argument("--source", type=Path, help="原剧本，默认读取项目已锁定的 source_file")
+    parser.add_argument("--episodes", type=episode_scope, help="已确认的单集或范围，如 51 或 1-150")
     parser.add_argument(
         "--asset-prompts", "--fragment-assets",
         dest="asset_prompts",
@@ -1358,6 +1394,14 @@ def main() -> int:
     state = args.project / "state"
     project_config_path = state / "project_config.json"
     project_config = json.loads(project_config_path.read_text(encoding="utf-8")) if project_config_path.exists() else {}
+    source = args.source
+    if source is None:
+        configured_source = project_config.get("source_file")
+        if not configured_source:
+            raise ValueError("正式编译须提供原剧本 --source 或项目的 source_file")
+        source = args.project / configured_source
+    if not source.is_file():
+        raise ValueError(f"无法读取用于核场序的原剧本：{source}")
     cap = min(args.cap, project_segment_cap(project_config))
     prompt_path = args.project / "07_最终Seedance中文导演提示词_整本.md"
     prompt_blocks = read_prompt_blocks(prompt_path.read_text(encoding="utf-8"))
@@ -1369,6 +1413,9 @@ def main() -> int:
         if decisions["status"] != "PASS":
             raise ValueError("导演镜头决策尚未通过 " + json.dumps(decisions["issues"], ensure_ascii=False))
     scenes = json.loads((state / "source_scenes.json").read_text(encoding="utf-8"))
+    ids = [item["id"] for item in scenes]
+    if len(ids) != len(set(ids)):
+        raise ValueError("V28片段键无法区分同集多处同号场头。保留原场号、源行和出现顺序，返回导演复核。")
     blocking_payload = json.loads((state / "blocking_plan.json").read_text(encoding="utf-8"))
     blocking_by_scene = {item["id"]: item for item in blocking_payload.get("scenes", [])}
     for item in scenes:
@@ -1402,11 +1449,18 @@ def main() -> int:
     cards_by_scene: dict[str, list[dict]] = defaultdict(list)
     episode_has_system: dict[int, bool] = defaultdict(bool)
     for card in cards:
+        block = prompt_blocks[card["id"]]
+        if block["scene_id"] != card["scene_id"] or block["episode"] != int(card["episode"]):
+            raise ValueError(f"{card['id']} 正式卡的集场与生产计划不一致，须沿用原剧本编号")
+        if card.get("origin_scene_id", card["scene_id"]) != card["scene_id"]:
+            raise ValueError(f"{card['id']} 不能因更换场景资产另编源场号")
         cards_by_scene[card["scene_id"]].append(card)
         for shot in card["shots"]:
             atom = shot.get("atom") or {}
             if "系统" in str(atom.get("text") or "") or "系统" in str(shot.get("spoken") or ""):
                 episode_has_system[int(card["episode"])] = True
+    if [ident for ident, _ in groupby(cards, key=lambda card: card["scene_id"])] != ids:
+        raise ValueError("正式卡与源场清单顺序或场数不一致，核对正本和原卡序")
 
     runtime_records = []
     compiled_scenes = []
@@ -1424,8 +1478,6 @@ def main() -> int:
         if not scene_cards:
             raise ValueError(f"场次无生产卡：{scene['id']}")
         beats = []
-        first_direct = prompt_blocks[scene_cards[0]["id"]]["direct"]
-        fixed_anchor = replace_state_handles(field(first_direct, "固定场景锚点"), scene)
         for card in scene_cards:
             block = prompt_blocks[card["id"]]["direct"]
             source_prefix = apply_scene_lighting(
@@ -1482,11 +1534,13 @@ def main() -> int:
         fragments = []
         scene_state = make_scene_state(scene)
         seed_opening_state(scene_state, scene, beats[0])
-        for fragment_index, (start, end) in enumerate(groups, 1):
+        for fragment_index, ((start, end), card) in enumerate(zip(groups, scene_cards), 1):
             fragment_beats = beats[start:end]
             prefix = fragment_source_prefix(fragment_beats)
             actors = unique([name for beat in fragment_beats for name in beat["actors"]])
             source_block = prompt_blocks[fragment_beats[0]["source_card"]]["direct"]
+            location = locked_card_location(scene, source_block)
+            fixed_anchor = replace_state_handles(field(source_block, "固定场景锚点"), scene)
             if project_config.get("humanoid_shot_binding_required") or field(source_block, "站位锁定"):
                 station = locked_station(source_block)
             else:
@@ -1529,19 +1583,20 @@ def main() -> int:
                 "duration": total,
                 "prefix": prefix,
                 "fixed_anchor": fixed_anchor,
+                "assets": {"scenes": [location] if location else []},
+                "atom_uids": unique([uid for shot in card["shots"] for uid in
+                                     (shot.get("source_atom_uids") or [shot.get("source_uid")])]),
+                **{key: card[key] for key in ("period", "interior") if card.get(key)},
                 "station": station,
                 "actors": actors or list(scene.get("cast_assets", [])),
                 "timeline": timeline,
                 "terminal_state": json.loads(json.dumps(scene_state, ensure_ascii=False)),
             })
         scene_people = unique(list(scene.get("cast_assets", [])) + [name for beat in beats for name in beat["actors"]])
-        authoritative_assets = {
-            "scenes": [scene.get("location", "")] if scene.get("location") else [],
-            "characters": scene_people,
-            "props": unique(list(scene.get("props", []))),
-        }
         for fragment in fragments:
-            fragment["assets"] = json.loads(json.dumps(authoritative_assets, ensure_ascii=False))
+            fragment["assets"].update(characters=list(scene_people), props=unique(list(scene.get("props", []))))
+            if not fragment["atom_uids"]:
+                del fragment["atom_uids"]
         compiled_scenes.append({"scene": scene, "fragments": fragments, "people": scene_people})
         runtime_records.append({
             "episode": scene["episode"],
@@ -1564,7 +1619,8 @@ def main() -> int:
         })
 
     characters = unique([name for item in compiled_scenes for name in item["people"]])
-    locations = unique([scene.get("location", "") for scene in scenes])
+    locations = unique([name for item in compiled_scenes for fragment in item["fragments"]
+                        for name in fragment["assets"]["scenes"]])
     props = unique([name for scene in scenes for name in scene.get("props", [])])
     visual_bible_path = state / "visual_bible.json"
     visual_bible = json.loads(visual_bible_path.read_text(encoding="utf-8")) if visual_bible_path.exists() else {}
@@ -1574,12 +1630,18 @@ def main() -> int:
         humanoid=bool(project_config.get("humanoid_shot_binding_required")),
     )
     director_characters = None
+    from source_scene_order import check_against_source
+    scope = args.episodes or project_config.get("episodes")
+    if isinstance(scope, str):
+        scope = episode_scope(scope)
+    issues = check_against_source(source, output_text, scope)
+    if issues:
+        raise ValueError("原剧本场序核对失败：" + "；".join(issues[:10]))
     if project_config.get("humanoid_shot_binding_required"):
         ledger_path = state / "cast_coverage.json"
         if not ledger_path.is_file():
             raise ValueError("缺少 state/cast_coverage.json。回到 01/03/11 按原稿与选镜计划登记人物，再输出三份文字。")
         ledger = json.loads(ledger_path.read_text(encoding="utf-8-sig"))
-        source = Path(project_config["source_file"])
         rows = director_character_rows(state, ledger, project_config)
         validate_cast_coverage(ledger, output_text, rows, ledger.get("source_sha256"), source_path=source)
         director_characters = {row["reference"]: row["prompt"] for row in rows}
@@ -1638,6 +1700,7 @@ def main() -> int:
 
     qa = {
         "status": "TEXT_STRUCTURAL_PASS",
+        "source_scene_order": "VERIFIED_AGAINST_SOURCE",
         "media_validation_status": "MEDIA_CONTINUITY_UNVERIFIED",
         "release_status": "TEXT_READY",
         "image_status": "PENDING",

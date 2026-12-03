@@ -10,7 +10,7 @@
 python -X utf8 $h freeze --source $original --storyboard $lockedMD --batch $batch --registry $assetContext --config $directorConfig --choices $choices --review $review --output $textPack
 ```
 
-- `--source` 是已确认的原剧本，包只登记文件名与 SHA-256。分镜、资产和独审记录均须覆盖开工选定范围。已有素材使用逻辑标识、参考用途和内容哈希。需要指定实图时，通过共享素材库的哈希定位或随素材单独交接。把外部参考登记为 `reference_assets`，其中每项包含 `id/sha256/purpose`，各队列行可引用相应 id。生图端核实照片哈希再使用。三份文字均可在接收机阅读。
+- `--source` 是已确认的原剧本，V8 登记原文件名、SHA-256 以及确认范围内按原稿物理顺序提取的集、场编号与行号（DOCX 为段落位置）。分镜、资产和独审记录均须覆盖开工选定范围。已有素材使用逻辑标识、参考用途和内容哈希。需要指定实图时，通过共享素材库的哈希定位或随素材单独交接。把外部参考登记为 `reference_assets`，其中每项包含 `id/sha256/purpose`，各队列行可引用相应 id。生图端核实照片哈希再使用。三份文字均可在接收机阅读。
 - `--storyboard` 是完整的定稿基础分镜 MD，字节原样冻结。新稿按最终规范在场级清单写类别前缀，片段正文使用无类别前缀的 `@[完整名称CH/SC/PR]`。由队列和实际逐集引用同步生成另外两份 MD。母版仅作图像依赖且未出镜时，索引明确区分其用途。
 - `--cast-coverage` 可指定导演按原稿制作的角色出镜记录，默认读取 `--config` 同目录的 `cast_coverage.json`。用正本、镜号和当前状态逐个核对可见者，兼顾听者、沉默配角、照片或屏内需要辨认的脸。对原稿里只被提及的人、纯画外声、无法辨认的背景人群登记实际用途。验证失败时按定位修正原稿解读、分镜或三库，并重签受影响的独审。冻结后记录随 `state/` 携带，离线接收可重验。
 - `--config` 接导演 `state/project_config.json`。`--choices` 接小型开工选项 JSON，从已确认选项取值，含 `asset_medium`、`aesthetic_direction`、`reference_purpose`（无外部参考亦可填明）、`asset_aspect_ratio`、`episodes`（如 `[1,2,3]` 或 `"1-3"`）、`image_route`、`image_aesthetic_profile`、`reuse_scope` 和用得到的 `reference_assets/image_settings`。均已写入导演配置时可省略 choices。精致年代偶像填 `period_idol`，其他已定审美填 `project`。模型、成片画幅、站位与上限遵从原配置。
@@ -47,7 +47,9 @@ python -X utf8 $quality $lockedMD --review-details --episodes 6-10
 
 ## 接收与回执
 
-V7 用于新冻结与返修包。V6 保留当时的选角和送模检查，按原回执接收。V5 沿其签发时的对白、时空和资产候选及签收规则复验，收到原散列可继续制图。V6 的额外观察在回执的 `extended_review` 标为 `VERIFIED_UNDER_V6`，旧版显示 `NOT_RECORDED_UNDER_V6`。成功回执的 `shot_review` 分列本次成稿的候选组数 `candidate_groups`、人工已签保留数 `signed_retained`、未决组数 `open_groups` 和规则直接确认的硬错数 `observed_hard_errors`。这一组数只描述本次成稿与已签记录；不能据此推算全剧创作质量或累计返修数量。既有 V4 包按签发版本复核，回执显示 `shot_review=NOT_RECORDED_UNDER_V5`。正在用旧回执制图的项目可继续；确需改编已签文字时，凭原包散列审核后按当前版签发。
+V8 用于新冻结和返修包。冻结时脚本直接读取 `--source`，将原稿编号与分镜中实际出现的场头依次核对。原稿未标场号的集只核分镜编号结构，回执的 `source_scene_order.unnumbered_episodes` 列出这些集。转场、回忆切回、同场增加片段或使用多个场景资产，都沿用来源场号。每场可列多个场景键。修改场序时先核正本，再局修分镜、镜号依赖及独审记录。
+
+跨机接收用原回执 `verify $textPack --expect-sha256 $receiptSha`，脚本用包内冻结的原稿场序复核。V4–V7 按原合同验收并显示 `source_scene_order=NOT_RECORDED_UNDER_V8`。已有正本时可追加 `--original $original` 对任一版本实核，匹配原哈希后比对具体场序。V7 保留重点选角及送模检查。V6 保留当时的选角和送模检查，按原回执接收。V5 沿其签发时的对白、时空和资产候选及签收规则复验，收到原散列可继续制图。V6 的额外观察在回执的 `extended_review` 标为 `VERIFIED_UNDER_V6`，旧版显示 `NOT_RECORDED_UNDER_V6`。成功回执的 `shot_review` 分列本次成稿的候选组数 `candidate_groups`、人工已签保留数 `signed_retained`、未决组数 `open_groups` 和规则直接确认的硬错数 `observed_hard_errors`。这一组数只描述本次成稿与已签记录；不能据此推算全剧创作质量或累计返修数量。既有 V4 包按签发版本复核，回执显示 `shot_review=NOT_RECORDED_UNDER_V5`。正在用旧回执制图的项目可继续；确需改编已签文字时，凭原包散列审核后按当前版签发。
 
 V4 复用同一份 `state/cast_coverage.json` 保存[源动作到镜头的用图](../../ai-director-workflow/references/source-actions.md#从源动作核对当镜用图)。新冻结和旧稿返修按原剧本核验实际动作、场头、镜内绑定与集数，再用同批独审摘要签发。V3 包按旧回执验读，核验输出标注该版未记录这项检查。
 

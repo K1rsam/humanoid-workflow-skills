@@ -587,9 +587,9 @@ def current_casting_for_batch(batch_path):
         return True
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "humanoid-one-click" / "scripts"))
     import text_handoff
-    if text_handoff.load(folder / text_handoff.MANIFEST)["schema"] == text_handoff.SCHEMA:
+    if text_handoff.load(folder / text_handoff.MANIFEST)["schema"] in text_handoff.FEATURED_SCHEMAS:
         return True
-    return text_handoff.check_files(folder)["schema"] == text_handoff.SCHEMA
+    return text_handoff.check_files(folder)["schema"] in text_handoff.FEATURED_SCHEMAS
 
 
 def main() -> int:

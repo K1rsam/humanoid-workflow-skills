@@ -69,6 +69,57 @@ class TestHandoff(unittest.TestCase):
         self.args=Namespace(storyboard=self.story,config=self.config,choices=None,source=self.source,
                             review=[self.review],batch=self.batch,registry=None,layout_plan=None,output=self.root/"包")
 
+    def set_numbered_original(self):
+        body = self.source.read_text(encoding="utf-8").replace("第1集\n", "第1集\n1-1 柜台 日 内\n")
+        self.file("原文.txt", body)
+        source_sha = handoff.digest(self.source.read_bytes())
+        self.coverage["source_sha256"] = source_sha
+        self.coverage["sources"][0]["line"] = 3
+        self.coverage["cards"][0]["cast"][0]["lines"] = [3]
+        self.file("cast_coverage.json", self.coverage)
+        self.review_data.update(source_sha256=source_sha, cast_sha256=handoff.cast_scope_hash(self.coverage, [1]))
+        self.file("review.json", self.review_data)
+
+    def test_freeze_checks_original_before_working_scene_and_offline_rechecks(self):
+        self.set_numbered_original()
+        self.file("locked.md", STORY.replace("\n1-1\n", "\n1-4\n"))
+        with self.assertRaisesRegex(ValueError, "源场序"):
+            handoff.freeze(self.args)
+        self.assertFalse(self.args.output.exists())
+        self.file("locked.md", STORY)
+        receipt = handoff.freeze(self.args)
+        self.assertEqual(receipt["source_scene_order"]["numbered_episodes"], 1)
+        self.source.unlink()
+        folder = self.args.output
+        self.assertEqual(handoff.check_files(folder, receipt["sha256"]), receipt)
+        bad_md = STORY.replace("\n1-1\n", "\n1-1\n1-4\n").encode()
+        (folder / handoff.MD).write_bytes(bad_md)
+        manifest = handoff.load(folder / handoff.MANIFEST)
+        manifest["files"][handoff.MD] = handoff.digest(bad_md)
+        (folder / handoff.MANIFEST).write_bytes(handoff.packed(manifest))
+        with self.assertRaisesRegex(ValueError, "源场序"):
+            handoff.check_files(folder)
+
+    def test_scene_receipt_labels_unnumbered_source_and_signed_v7(self):
+        receipt = handoff.freeze(self.args)
+        self.assertEqual(receipt["source_scene_order"]["unnumbered_episodes"], [1])
+        folder = self.args.output
+        manifest = handoff.load(folder / handoff.MANIFEST)
+        del manifest["source_scene_order"]
+        (folder / handoff.MANIFEST).write_bytes(handoff.packed(manifest))
+        with self.assertRaisesRegex(ValueError, "源场序"):
+            handoff.check_files(folder)
+        manifest["schema"] = handoff.FEATURED_SCHEMA
+        (folder / handoff.MANIFEST).write_bytes(handoff.packed(manifest))
+        receipt = handoff.check_files(folder)
+        self.assertEqual(receipt["source_scene_order"], "NOT_RECORDED_UNDER_V8")
+        self.assertEqual(handoff.check_files(folder, receipt["sha256"], original=self.source)
+                         ["source_scene_order"]["status"], "VERIFIED_FROM_ORIGINAL")
+        # V7 keeps the featured-casting checks used when the packet was signed.
+        with patch.object(handoff, "validate_featured_casting", side_effect=ValueError("V7 选角复审")):
+            with self.assertRaisesRegex(ValueError, "V7 选角复审"):
+                handoff.check_files(folder)
+
     def use_historical_cast_fields(self):
         # Mimic the data that the V1/V2 queue formats could represent.
         for row in self.rows:
