@@ -75,11 +75,11 @@ def source_locations(lines, scope):
     return locations
 
 
-def source_checks(path, sha, sources, people, scope, nonperson_labels):
+def source_checks(path, sha, sources, people, scope, nonperson_labels, *, legacy_docx=False):
     raw = path.read_bytes()
     require(hashlib.sha256(raw).hexdigest() == sha, "角色台账对应的正本已改变")
     if path.suffix.lower() == ".docx":
-        text = extract(io.BytesIO(raw))
+        text = extract(io.BytesIO(raw), legacy_docx=legacy_docx)
     else:
         require(path.suffix.lower() in {".md", ".txt"}, "用锁定的 DOCX 或 UTF-8 MD/TXT 核对出镜原行")
         text = raw.decode("utf-8-sig")
@@ -273,7 +273,7 @@ def check_card(card, rendered, people, evidence, aliases, pattern, source_locati
     return used, solo_members
 
 
-def validate_cast_coverage(ledger, storyboard, queue, source_sha256, *, source_path=None):
+def validate_cast_coverage(ledger, storyboard, queue, source_sha256, *, source_path=None, legacy_docx=False):
     """Validate the reviewed portable ledger; verify quotes against the actual original at freeze."""
     require(isinstance(ledger, dict) and ledger.get("schema") == SCHEMA, "缺 humanoid-cast/v1 角色证据")
     require(isinstance(source_sha256, str) and re.fullmatch(r"[0-9a-f]{64}", source_sha256)
@@ -282,7 +282,8 @@ def validate_cast_coverage(ledger, storyboard, queue, source_sha256, *, source_p
     evidence = source_table(ledger.get("sources"), people)
     rendered = storyboard_cards(storyboard)
     scope = {int(scene.split("-")[0]) for scene, _ in rendered}
-    where = source_checks(Path(source_path), source_sha256, evidence, people, scope, ledger.get("nonperson_labels", [])) if source_path is not None else None
+    where = source_checks(Path(source_path), source_sha256, evidence, people, scope,
+                          ledger.get("nonperson_labels", []), legacy_docx=legacy_docx) if source_path is not None else None
     aliases = defaultdict(set)
     for ident, person in people.items():
         for name in person["aliases"]:

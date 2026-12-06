@@ -62,8 +62,8 @@
 Raw卡在资产finalizer之前依次运行：
 
 1. `rebalance_single_relation_coverage_v2_20_11.py --exchange-ledger ... --strict-current-exchange`
-2. `enforce_clean_single_closeup_v2_20_6.py --apply`
-3. `enforce_current_exchange_pair_v2_20_8.py --apply`
+2. `enforce_clean_single_closeup_v2_20_6.py` 只读核对已选构图
+3. `enforce_current_exchange_pair_v2_20_8.py` 只读定位须核实的人物关系
 4. `finalize_seedance_prompt.py`
 
 正式项目在Skill17前运行：

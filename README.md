@@ -6,9 +6,9 @@
 
 ## 给 Codex 的安装步骤
 
-1. 以当前项目根目录为安装目标。将 [V2.2.9 源码 ZIP](https://github.com/K1rsam/humanoid-workflow-skills/archive/refs/tags/v2.2.9.zip) 下载并解压到临时目录。也可先从正式 Release 查出该标签的提交号，按提交下载。以同一次发布的完整目录为准。也可用 Git 检出 `v2.2.9`。
+1. 以当前项目根目录为安装目标。将 [V2.3.0 源码 ZIP](https://github.com/K1rsam/humanoid-workflow-skills/archive/refs/tags/v2.3.0.zip) 下载并解压到临时目录。也可先从正式 Release 查出该标签的提交号，按提交下载。以同一次发布的完整目录为准。也可用 Git 检出 `v2.3.0`。
 2. 把源码 `.agents/skills/` 下的 `humanoid-one-click`、`ai-director-workflow`、`gpt-image25-asset-workflow` 三个目录原样装到目标项目的 `.agents/skills/`。含各自的脚本、参考、测试和隐藏子目录。安装前确认三套齐全。重复安装同版时核对后复用。已有不同版本时先备份已存在的同名原目录，再同批替换。失败时恢复原目录。已有本机参考图按本文的参考图路径保留。
-3. 核对一键工作流的 `metadata.version` 为 `2.2.9`，导演和生图的 `metadata.humanoid_release` 均为 `2.2.9`。导演组件版本为 2.35.8，生图为 2.9.7。读取三个本地入口和下面的首次开工说明。使用本机可用的 Python（通常为 `python` 或 `python3`）实际运行更新检查，记录返回的 `status`、`version` 和 `skills_root`。网络不可用或 GitHub 限流时，`fallback` 回执中可用的本地版本照常启用。
+3. 核对一键工作流的 `metadata.version` 为 `2.3.0`，导演和生图的 `metadata.humanoid_release` 均为 `2.3.0`。导演组件版本为 2.36.0，生图为 2.9.8。读取三个本地入口和下面的首次开工说明。使用本机可用的 Python（通常为 `python` 或 `python3`）实际运行更新检查，记录返回的 `status`、`version` 和 `skills_root`。网络不可用或 GitHub 限流时，`fallback` 回执中可用的本地版本照常启用。
 
 ```powershell
 python -X utf8 ".agents/skills/humanoid-one-click/scripts/update_from_github.py"
@@ -40,6 +40,8 @@ python -X utf8 ".agents/skills/humanoid-one-click/scripts/update_from_github.py"
 4. 选项锁定后，从同一导演项目继续 03，在任何新图提交前完成全范围的分镜、三库生图提示词、资产集数索引、文字独审和可携带交接包。完整模式随后自动接制图。普通返修和实图采用按已锁规则处理，继续执行到交付。生产时按本轮采用版本的阶段索引加载规则，开工表用来核对选项覆盖。
 
 ## 统一质量验收
+
+- 主创直接写本批镜头，整编按人物能知道什么、相机能拍到什么、声音和物件何时到位复核。独审在已有批回执记录一处原文、镜头及观众可见或可听的依据。正式卡保留同一份已选定的镜文。按导演[从原场写到镜头](.agents/skills/ai-director-workflow/references/humanoid_craft_and_roles.md)和[文字交接](.agents/skills/humanoid-one-click/references/text-handoff.md)执行。
 
 - 逐集核对原剧本场头与最终 MD。场内换地点或回切时，可以为相应片段换用场景图，场号仍沿用正本，场内片段连续编号。
 

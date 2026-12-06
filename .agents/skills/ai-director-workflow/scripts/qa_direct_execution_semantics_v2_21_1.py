@@ -8,6 +8,7 @@ import json
 import re
 from pathlib import Path
 
+from shot_authoring import card_placeholders
 from humanoid_prompt_quality import (
     PREFIX_LINE, SHOT_LINE, audit_prefix, audit_shot, explicit_shot_bindings_required, without_literal_text,
 )
@@ -45,7 +46,8 @@ def direct_zone(text: str) -> str:
 
 
 def validate_text(text: str, label: str = "<memory>") -> list[dict]:
-    direct = without_literal_text(direct_zone(text))
+    raw_direct = direct_zone(text)
+    direct = without_literal_text(raw_direct)
     if not direct:
         return [{"code": "DIRECT_EXECUTION_ZONE_MISSING", "file": label}]
     issues: list[dict] = []
@@ -62,6 +64,8 @@ def validate_text(text: str, label: str = "<memory>") -> list[dict]:
     for match in PREVIOUS_CARD_DONE_RE.finditer(direct):
         issues.append({"code": "RELATIVE_TERMINAL_SHORTHAND_LEAK", "file": label, "evidence": match.group(0)})
 
+    issues.extend({"code": "AUTHOR_SHOT_REQUIRED", "file": label, "shot": shot, "evidence": value}
+                  for shot, value in card_placeholders(raw_direct))
     for match in SHOT_RE.finditer(direct):
         shot = int(match.group(1))
         body = match.group(2)

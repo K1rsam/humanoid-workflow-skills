@@ -10,7 +10,7 @@
 python -X utf8 $h freeze --source $original --storyboard $lockedMD --batch $batch --registry $assetContext --config $directorConfig --choices $choices --review $review --output $textPack
 ```
 
-- `--source` 是已确认的原剧本，V8 登记原文件名、SHA-256 以及确认范围内按原稿物理顺序提取的集、场编号与行号（DOCX 为段落位置）。分镜、资产和独审记录均须覆盖开工选定范围。已有素材使用逻辑标识、参考用途和内容哈希。需要指定实图时，通过共享素材库的哈希定位或随素材单独交接。把外部参考登记为 `reference_assets`，其中每项包含 `id/sha256/purpose`，各队列行可引用相应 id。生图端核实照片哈希再使用。三份文字均可在接收机阅读。
+- `--source` 是已确认的原剧本，V8 起登记原文件名、SHA-256 以及确认范围内按原稿物理顺序提取的集、场编号与行号（DOCX 为段落位置）。分镜、资产和独审记录均须覆盖开工选定范围。已有素材使用逻辑标识、参考用途和内容哈希。需要指定实图时，通过共享素材库的哈希定位或随素材单独交接。把外部参考登记为 `reference_assets`，其中每项包含 `id/sha256/purpose`，各队列行可引用相应 id。生图端核实照片哈希再使用。三份文字均可在接收机阅读。
 - `--storyboard` 是完整的定稿基础分镜 MD，字节原样冻结。新稿按最终规范在场级清单写类别前缀，片段正文使用无类别前缀的 `@[完整名称CH/SC/PR]`。由队列和实际逐集引用同步生成另外两份 MD。母版仅作图像依赖且未出镜时，索引明确区分其用途。
 - `--cast-coverage` 可指定导演按原稿制作的角色出镜记录，默认读取 `--config` 同目录的 `cast_coverage.json`。用正本、镜号和当前状态逐个核对可见者，兼顾听者、沉默配角、照片或屏内需要辨认的脸。对原稿里只被提及的人、纯画外声、无法辨认的背景人群登记实际用途。验证失败时按定位修正原稿解读、分镜或三库，并重签受影响的独审。冻结后记录随 `state/` 携带，离线接收可重验。
 - `--config` 接导演 `state/project_config.json`。`--choices` 接小型开工选项 JSON，从已确认选项取值，含 `asset_medium`、`aesthetic_direction`、`reference_purpose`（无外部参考亦可填明）、`asset_aspect_ratio`、`episodes`（如 `[1,2,3]` 或 `"1-3"`）、`image_route`、`image_aesthetic_profile`、`reuse_scope` 和用得到的 `reference_assets/image_settings`。均已写入导演配置时可省略 choices。精致年代偶像填 `period_idol`，其他已定审美填 `project`。模型、成片画幅、站位与上限遵从原配置。
@@ -23,6 +23,22 @@ python -X utf8 $h freeze --source $original --storyboard $lockedMD --batch $batc
 - 成功回执提供包清单 SHA-256。包中只有三份 MD、`handoff.json` 和供生图接收的 `state/`。完整包整体移动，三份 MD 可单独供人阅读。相同输入重复冻结可复用。局修后重新冻结到同一 `--output`，追加 `--replace-sha256 <当前包回执的散列>`。脚本验证原包与新包后切换；已知上一版在提交后回收，中断重试自动恢复。图片阶段在自己的检查点记录实际消费的包哈希，修订到达时只失效变化项及其依赖。
 
 ### 逐镜独审与定向返修
+
+V9 的独审记录在现有每批 `review.json` 内增加下列两项。按实际交接的批次各交一份，换过主创或整编的批次各自签收。主创、整编、独审用派工记录里的实际会话、工作进程或人员标识。同一执行者在各批沿用同一标识。用模型执行时填可追到派工记录的会话或运行标识，例如 `gemini/job-31`。只完成自检时写 `status=SELF_REVIEW`，保留工作稿，由主控沿已授权分工交给独立人员读稿。冻结回执会标明 `CANDIDATE_AWAITING_INDEPENDENT_REVIEW`。写过本轮任何一批主创的人员不担任这一轮的独审；整编人员可审自己没有改写的批。主控优先用当前宿主已授权的独立子任务或审稿执行者，提供同批正本、素材和定稿。可以沿用同一模型。在现有任务内派工、收回意见并定点返修，沿用开工选择。程序核对登记的主体和冲突，派工来源由主控核实。
+
+```json
+{
+  "participants": {"author": "job-17", "finisher": "job-22", "reviewer": "job-31"},
+  "cut_evidence": {
+    "scene": "2-1", "segment": 2, "shot": 3, "source_line": 47,
+    "source_quote": "门外第二声敲响，阿宁才拔出钥匙。",
+    "shot_quote": "第二声敲门落下，阿宁才将钥匙拔出来",
+    "judgment": "第二声落下时钥匙还在锁孔里，观众能听出是哪一声让阿宁收手。"
+  }
+}
+```
+
+独审通读本批后，挑一处真实看过的发现、问答、动作、声响或接戏。原文摘句取本场的动作或台词，行号用开稿源索引的提取行。镜文摘句取指定场、片、镜的实际正文，可略去资产标签。写一句让下一位导演听得出或看得见的判断。普通戏可以选一个很短的应答；同批只留一处样例，发现的其他硬伤照常返修。签发时脚本用正本核摘句，随回执保存短摘和原文指纹。离线接收能核对已签摘录及当镜正文；提供 `--original` 可重新检索源行。收据里的 `batch_cut_review` 统计具备这一证据的批数。
 
 独审先读正本和本批实际分镜。传入完整定稿，按本批集数取所负责的候选。跨场前缀和整剧演法的发生频率在全稿上计算。 分集报告显示代表镜属于本批的待签组。跨集前缀组由代表镜所在批读该组涉及地点；跨批改动改变组编号时，再签受影响的代表项。
 
@@ -47,7 +63,7 @@ python -X utf8 $quality $lockedMD --review-details --episodes 6-10
 
 ## 接收与回执
 
-V8 用于新冻结和返修包。冻结时脚本直接读取 `--source`，将原稿编号与分镜中实际出现的场头依次核对。原稿未标场号的集只核分镜编号结构，回执的 `source_scene_order.unnumbered_episodes` 列出这些集。转场、回忆切回、同场增加片段或使用多个场景资产，都沿用来源场号。每场可列多个场景键。修改场序时先核正本，再局修分镜、镜号依赖及独审记录。
+新冻结及重新签发的文字包使用 V9。V8 保留签发时的源场序核验。冻结时脚本直接读取 `--source`，将原稿编号与分镜中实际出现的场头依次核对。原稿未标场号的集只核分镜编号结构，回执的 `source_scene_order.unnumbered_episodes` 列出这些集。转场、回忆切回、同场增加片段或使用多个场景资产，都沿用来源场号。每场可列多个场景键。修改场序时先核正本，再局修分镜、镜号依赖及独审记录。
 
 跨机接收用原回执 `verify $textPack --expect-sha256 $receiptSha`，脚本用包内冻结的原稿场序复核。V4–V7 按原合同验收并显示 `source_scene_order=NOT_RECORDED_UNDER_V8`。已有正本时可追加 `--original $original` 对任一版本实核，匹配原哈希后比对具体场序。V7 保留重点选角及送模检查。V6 保留当时的选角和送模检查，按原回执接收。V5 沿其签发时的对白、时空和资产候选及签收规则复验，收到原散列可继续制图。V6 的额外观察在回执的 `extended_review` 标为 `VERIFIED_UNDER_V6`，旧版显示 `NOT_RECORDED_UNDER_V6`。成功回执的 `shot_review` 分列本次成稿的候选组数 `candidate_groups`、人工已签保留数 `signed_retained`、未决组数 `open_groups` 和规则直接确认的硬错数 `observed_hard_errors`。这一组数只描述本次成稿与已签记录；不能据此推算全剧创作质量或累计返修数量。既有 V4 包按签发版本复核，回执显示 `shot_review=NOT_RECORDED_UNDER_V5`。正在用旧回执制图的项目可继续；确需改编已签文字时，凭原包散列审核后按当前版签发。
 

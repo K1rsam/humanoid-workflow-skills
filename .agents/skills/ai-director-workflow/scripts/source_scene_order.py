@@ -152,7 +152,7 @@ def source_heading_rows(text, default_episode=None, *, wanted=None):
     return _episodes(text, source=True, default=default_episode, wanted=wanted)
 
 
-def build_source_scene_order(source: Path, source_hash: str, scope=None) -> dict:
+def build_source_scene_order(source: Path, source_hash: str, scope=None, *, legacy_docx=False) -> dict:
     wanted = _scope(scope) if scope is not None else None
     source = Path(source)
     raw = source.read_bytes()
@@ -160,7 +160,7 @@ def build_source_scene_order(source: Path, source_hash: str, scope=None) -> dict
         raise ValueError("场序证据与已锁定正本 SHA-256 不符")
     try:
         if source.suffix.lower() == ".docx":
-            text = extract(BytesIO(raw))
+            text = extract(BytesIO(raw), legacy_docx=legacy_docx)
         elif source.suffix.lower() in {".txt", ".md"}:
             text = raw.decode("utf-8-sig")
         else:

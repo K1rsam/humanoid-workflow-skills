@@ -66,6 +66,86 @@ class CastExport(unittest.TestCase):
             self.assertIn("最终渲染", json.loads(error.getvalue())["error"])
         self.assertFalse(self.out.exists())
 
+    def test_declared_handoff_receipt_refuses_detached_or_replaced_text(self):
+        f = self.f
+        receipt = fixtures.handoff.freeze(f.args)["sha256"]
+        frozen = f.args.output / fixtures.handoff.MD
+        for flags in (("--verify-only",), ()):
+            code, result = self.raw("--expect-handoff-sha256", receipt, *flags)
+            self.assertNotEqual(code, 0)
+            self.assertIn("文字包回执", result["error"])
+            code, result = self.cli(frozen, "--expect-handoff-sha256", "1" * 64, *flags)
+            self.assertNotEqual(code, 0)
+            self.assertIn("文字回执 SHA-256", result["error"])
+        self.manifest = f.file("asset_manifest.json", {"assets": [], "text_handoff_sha256": receipt})
+        code, result = self.raw("--verify-only")
+        self.assertNotEqual(code, 0)
+        self.assertIn("文字包回执", result["error"])
+        self.assertFalse(self.out.exists())
+
+    def test_successful_export_labels_unsigned_v8_and_v9_inputs(self):
+        import export_delivery as export
+        from PIL import Image
+
+        f, handoff = self.f, fixtures.handoff
+        packet = f.args.output / handoff.MD
+        handoff.freeze(f.args)
+        images = {}
+        for ref, name in (("掌柜冬装CH", "角色-掌柜冬装.png"), ("柜台日间SC", "场景-柜台日间.png")):
+            path = f.root / name
+            Image.new("RGB", (16, 9)).save(path)
+            images[ref] = export.ApprovedImage(path, handoff.digest(path.read_bytes()))
+
+        # This test exercises the signed-text cases with synthetic fixture images.
+        # Actual image approval and manifest validation have their own tests.
+        load = export.load_skill_module
+        records = load("gpt-image25-asset-workflow/scripts/validate_records.py")
+        def skill(path):
+            return records if path.endswith("/validate_records.py") else load(path)
+
+        def verify(source, *extra):
+            out = io.StringIO()
+            argv = [str(SCRIPT), "--source", str(source), "--manifest", str(self.manifest),
+                    "--title", "掌柜", "--output", str(self.out), "--verify-only", *map(str, extra)]
+            with (
+                patch.object(export, "load_skill_module", side_effect=skill),
+                patch.object(export, "index_approved_images", return_value=images),
+                patch.object(records, "validate_cast_images", return_value={}),
+                patch.object(sys, "argv", argv), contextlib.redirect_stdout(out),
+            ):
+                self.assertEqual(export.main(), 0)
+            return json.loads(out.getvalue())
+
+        raw = verify(f.story, "--cast-coverage", f.root / "cast_coverage.json", "--batch", f.batch, "--original", f.source)
+        self.assertEqual(raw["batch_cut_review"], "UNSIGNED_INPUT")
+        self.assertNotIn("text_handoff_sha256", raw)
+        self.assertEqual(verify(packet)["batch_cut_review"]["source"], "CHECKED_AT_FREEZE")
+        self.assertEqual(verify(packet, "--original", f.source)["batch_cut_review"]["source"], "VERIFIED_FROM_ORIGINAL")
+        manifest = packet.parent / handoff.MANIFEST
+        old = handoff.load(manifest)
+        old["schema"] = handoff.SCENE_SCHEMA
+        del old["reviews"][0]["cut_evidence"], old["reviews"][0]["participants"]
+        manifest.write_bytes(handoff.packed(old))
+        self.assertEqual(verify(packet)["batch_cut_review"], "NOT_RECORDED_UNDER_V9")
+
+    def test_v9_export_refuses_changed_action_under_unchanged_scene(self):
+        import export_delivery as export
+        f = self.f
+        fixtures.handoff.freeze(f.args)
+        f.source.unlink()
+        render = export.project_markdown
+
+        def move_action(*args):
+            text, refs = render(*args)
+            return text.replace("左手压住账角", "左手扯走账页"), refs
+        argv = [str(SCRIPT), "--source", str(f.args.output / fixtures.handoff.MD), "--manifest",
+                str(self.manifest), "--title", "掌柜", "--output", str(self.out), "--verify-only"]
+        error = io.StringIO()
+        with patch.object(export, "project_markdown", side_effect=move_action), patch.object(sys, "argv", argv), contextlib.redirect_stderr(error):
+            self.assertEqual(export.main(), 1)
+        self.assertIn("独审签收的镜文", json.loads(error.getvalue())["error"])
+        self.assertFalse(self.out.exists())
+
     def test_signed_v7_without_original_compares_legacy_headings(self):
         import export_delivery as export
         f = self.f

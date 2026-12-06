@@ -2,8 +2,8 @@
 name: ai-director-workflow
 description: 调用本套 Humanoid 导演，在剧本预审和选项确认后完成可移交的分镜与三库文字。
 metadata:
-  version: 2.35.8
-  humanoid_release: "2.2.9"
+  version: 2.36.0
+  humanoid_release: "2.3.0"
   status: production
 ---
 

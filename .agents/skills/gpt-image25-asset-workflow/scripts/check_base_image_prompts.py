@@ -587,8 +587,8 @@ def current_casting_for_batch(batch_path):
         return True
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "humanoid-one-click" / "scripts"))
     import text_handoff
-    if text_handoff.load(folder / text_handoff.MANIFEST)["schema"] in text_handoff.FEATURED_SCHEMAS:
-        return True
+    if text_handoff.load(folder / text_handoff.MANIFEST)["schema"] in (text_handoff.FEATURED_SCHEMA, text_handoff.SCENE_SCHEMA):
+        return True  # Preserve the V7/V8 standalone prompt preflight.
     return text_handoff.check_files(folder)["schema"] in text_handoff.FEATURED_SCHEMAS
 
 

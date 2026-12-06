@@ -2,10 +2,10 @@
 name: humanoid-one-click
 description: 调用一键工作流，导演先读正本与预审，一次确认后完成全剧分镜、三库提示词及集数索引。可仅交文字、接手已审文字包制图，或连跑到最终 MD 和引用图片。支持原生 ImageGen 和按类选用即梦 CLI。
 metadata:
-  version: "2.2.9"
+  version: "2.3.0"
 ---
 
-# 一键短剧工作流 V2.2.9
+# 一键短剧工作流 V2.3.0
 
 三个入口使用同一版套件。接到剧本先走[导演](../ai-director-workflow/SKILL.md)。接到现成文字包并要求制图，直接进入[生图](../gpt-image25-asset-workflow/SKILL.md)的接续入口。
 
@@ -72,7 +72,7 @@ GitHub 不通、没有本机可用 Python 或更新未完成时，沿用回执�
 
 独审从原稿实际取出、指向、递回的物件及做出反应的人反查三库、当镜引用与集数，记录到同版出镜证据。对最后渲染的 MD 核演法和逐字台词，连续短答及模板集中处按场作出取舍。用[文字冻结入口](references/text-handoff.md)验同版证据。
 
-沿用 05 及其后原导演阶段、正式卡编译和 QA。用 [导演工艺与岗位](../ai-director-workflow/references/humanoid_craft_and_roles.md)、[时间规则](../ai-director-workflow/references/pacing_v21.md)及[源与接缝核对](../ai-director-workflow/references/text_batch_evidence.md)制作。主创、整编、独审读同一版本；真实独审签名绑定所读稿。已有结果按输入与规则版本复用。本轮不增设并发路数或制作岗位。
+沿用 05 及其后原导演阶段、正式卡编译和 QA。用 [导演工艺与岗位](../ai-director-workflow/references/humanoid_craft_and_roles.md)、[时间规则](../ai-director-workflow/references/pacing_v21.md)及[源与接缝核对](../ai-director-workflow/references/text_batch_evidence.md)制作。主创、整编、独审共用本批完整原文、准确资产键和已采用上批的实际末镜。主创在镜内落实本场转折，整编从相机和声源的位置逐镜排演。独审核对正本、渲染镜文和本批真实执行者，用一处真实切点签收。查出硬伤沿用现有岗位定向返修，接续同一次开工选择。已有结果按输入与规则版本复用。本轮不增设并发路数或制作岗位。
 
 - 先排原话、声道、身体动作和可见结果，再把自然相连的镜头装入同场片段。跨镜续说写清谁仍在说、这时观众看谁、听者是否开口。给揭底、犹豫、抢话各自需要的时间。长对白按语义和节拍切，极长句按实需续镜，片界避开半句。逐镜与全段验时，检查多余反应和可合并的碎片。
 - 9:16 先定主视点，在竖画面交代前后层次、地标、人物目光和真正入画的手或物。递物写接住、松开及最终归属，连续段承接上一段末镜实际到达的位置。镜头改变谁知道什么、谁有反应或物件到了哪里时再切。只用原文支持的梦境或主观声画，写清进入和回到当下的线索。

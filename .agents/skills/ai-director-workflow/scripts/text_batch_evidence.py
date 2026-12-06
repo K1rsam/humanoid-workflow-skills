@@ -15,7 +15,7 @@ import tempfile
 from zipfile import BadZipFile
 
 from extract_docx_text_for_workflow import extract
-from humanoid_prompt_quality import SHOT_LINE, TIMED_SHOT_PAIR
+from humanoid_prompt_quality import SHOT_LINE, TIMED_SHOT_PAIR, episode_scope
 from source_scene_order import EP, NUM, number, source_heading_rows
 
 
@@ -32,7 +32,7 @@ def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def source_index(path: Path, default_episode: int | None) -> dict:
+def read_source(path: Path) -> tuple[str, str]:
     raw = path.read_bytes()
     if path.suffix.lower() == ".docx":
         body = extract(io.BytesIO(raw))
@@ -42,6 +42,11 @@ def source_index(path: Path, default_episode: int | None) -> dict:
         raise ValueError("正本支持 DOCX、UTF-8 TXT/MD；其他格式使用已核准的提取文本")
     if not body.strip():
         raise ValueError("正本正文为空")
+    return body, digest(raw)
+
+
+def source_index(path: Path, default_episode: int | None) -> dict:
+    body, source_sha = read_source(path)
     lines = body.splitlines()
     episodes = source_heading_rows(body, default_episode)
     result = []
@@ -75,7 +80,7 @@ def source_index(path: Path, default_episode: int | None) -> dict:
                            "source_scene_id": ids_by_line.get(head_line), "metadata": meta,
                            "first_content_line": first_content, "first_content": lines[first_content - 1] if first_content else None})
         result.append({"episode": ident, "line": start, "explicit": explicit, "scenes": scenes})
-    return {"schema": CURRENT_SCHEMA, "source_sha256": digest(raw), "line_count": len(lines),
+    return {"schema": CURRENT_SCHEMA, "source_sha256": source_sha, "line_count": len(lines),
             "before_first_episode_lines": episodes[0]["line"] - 1, "episodes": result}
 
 
@@ -105,6 +110,59 @@ def assemble_boundary(episode: int, text: str, last: bool) -> str:
     if anchor:
         parts.append("[末态锚点] " + anchor[1].strip())
     return "\n".join(parts)
+
+
+def batch_material(source: Path, scope: range, assets: Path | None, previous_md: Path | None,
+                   expected_sha: str | None = None) -> dict:
+    """Hand the three roles the actual excerpt and exact usable keys, once per batch."""
+    body, sha = read_source(source)
+    if expected_sha is not None and sha != expected_sha:
+        raise ValueError("本批正本与已锁指纹不一致")
+    rows = source_heading_rows(body, scope.start if len(scope) == 1 else None, wanted=set(scope))
+    lines = body.splitlines()
+    excerpts = []
+    preceding = None
+    for index, row in enumerate(rows):
+        ep = row["episode"]
+        if ep not in scope:
+            continue
+        if not excerpts and index:
+            preceding = rows[index - 1]["episode"]
+        start = row["line"]
+        end = rows[index + 1]["line"] - 1 if index + 1 < len(rows) else len(lines)
+        excerpts.append({"episode": ep, "start_line": start, "end_line": end,
+                         "source_text": "\n".join(lines[start-1:end])})
+    if [item["episode"] for item in excerpts] != list(scope):
+        raise ValueError("正本实际集序与本批范围不符")
+    result = {"source_sha256": sha, "episodes": excerpts}
+    if assets is not None:
+        raw = assets.read_bytes()
+        batch = json.loads(raw.decode("utf-8-sig"))
+        if not isinstance(batch, list):
+            raise ValueError("--assets 需要导演的 base_image_prompt_batch.json")
+        keys = []
+        for row in batch:
+            ref, episodes = row["reference"], row["episodes"]
+            if not isinstance(episodes, list) or any(type(n) is not int for n in episodes):
+                raise ValueError(f"{ref} 的直接使用集数无效")
+            used = [n for n in scope if n in episodes]
+            if used:
+                keys.append({"reference": ref, "episodes": used})
+        result.update(asset_batch_sha256=digest(raw), assets=keys)
+    if previous_md is not None:
+        if preceding is None:
+            raise ValueError("本批在正本中没有上一集，不能接入上批末镜")
+        raw = previous_md.read_bytes()
+        text = raw.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+        matches = list(re.finditer(r"(?m)^第[ \t]*(\d+)[ \t]*集[ \t]*$", text))
+        hits = [i for i, m in enumerate(matches) if int(m[1]) == preceding]
+        if len(hits) != 1:
+            raise ValueError(f"提供的稿件中无法唯一找到相邻的第{preceding}集")
+        i = hits[0]
+        part = text[matches[i].start():matches[i+1].start() if i+1 < len(matches) else len(text)]
+        result["previous"] = {"episode": preceding, "md_sha256": digest(raw),
+                              "last_shot": assemble_boundary(preceding, part, last=True)}
+    return result
 
 
 def reviewed_edges(ledger: Path) -> dict:
@@ -205,6 +263,13 @@ def main() -> int:
     src.add_argument("source", type=Path)
     src.add_argument("--default-episode", type=int)
     src.add_argument("--output", type=Path)
+    brief = sub.add_parser("brief", help="提取本批完整原文、当集用图与可选的相邻末镜")
+    brief.add_argument("source", type=Path)
+    brief.add_argument("--episodes", required=True, type=episode_scope)
+    brief.add_argument("--assets", type=Path, help="已登记的 base_image_prompt_batch.json")
+    brief.add_argument("--previous-md", type=Path, help="已选用的相邻上批分镜")
+    brief.add_argument("--expect-source-sha256", help="与开工正本指纹比对")
+    brief.add_argument("--output", type=Path)
     for name in ("seams", "approve"):
         p = sub.add_parser(name)
         p.add_argument("storyboard", type=Path)
@@ -219,6 +284,10 @@ def main() -> int:
     try:
         if args.mode == "source":
             write_json(source_index(args.source, args.default_episode), args.output, (args.source,))
+        elif args.mode == "brief":
+            data = batch_material(args.source, args.episodes, args.assets, args.previous_md, args.expect_source_sha256)
+            inputs = tuple(p for p in (args.source, args.assets, args.previous_md) if p is not None)
+            write_json(data, args.output, inputs)
         elif args.mode == "seams":
             data = seam_report(args.storyboard, args.ledger, args.batch_ends)
             write_json(data, args.output, (args.storyboard, args.ledger))

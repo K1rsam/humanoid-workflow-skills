@@ -20,6 +20,8 @@ import re
 from decimal import Decimal
 from pathlib import Path
 
+from shot_authoring import card_placeholders
+
 from shot_timing import SHOT_SECONDS, decimal_json, format_seconds
 
 EXEC_MARKER = "【Seedance直接执行区｜整段复制】"
@@ -124,6 +126,11 @@ def compile_card(text: str) -> tuple[str, dict]:
     numbers = [int(match.group(1)) for match in matches]
     if numbers != list(range(1, len(numbers) + 1)):
         raise ValueError(f"NONCONSECUTIVE_SHOT_NUMBER:{numbers}")
+
+    header = re.search(r"(?m)^[^\n]*[｜|]片段\s*([^|｜\s]+)\s*$", audit)
+    card_label = header[1] if header else direct.strip().splitlines()[0]
+    for shot_number, unresolved in card_placeholders(direct):
+        raise ValueError(f"AUTHOR_SHOT_REQUIRED: {card_label} 镜头{shot_number}「{unresolved}」；按已审原场补写当镜声画")
 
     total = int(duration_match.group(1))
     durations = explicit_shot_durations(direct, len(matches), total)

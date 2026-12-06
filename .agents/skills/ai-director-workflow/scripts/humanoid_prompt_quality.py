@@ -10,6 +10,7 @@ from pathlib import Path
 from dialogue_direction import inspect_dialogue_direction
 from shot_evidence import DECL, has_spatial_anchor, inspect_shot_evidence
 from scene_context_review import inspect_scene_context
+from shot_craft_hints import inspect_craft_hints
 
 
 OPENING = "全程无BGM，无字幕。"
@@ -734,6 +735,8 @@ def review_details(text: str, scope=None) -> dict:
     hard, candidates = rows("hard_errors"), rows("review_candidates")
     return {"status": "FAIL" if hard else "REVIEW_REQUIRED" if candidates else "PASS",
             "hard_errors": hard, "review_candidates": candidates,
+            "craft_hints": [item for item in inspect_craft_hints(text)
+                            if scope is None or item["episode"] in scope],
             "candidate_groups_by_code": dict(Counter(item["code"] for item in candidates))}
 
 
@@ -864,6 +867,7 @@ def audit_markdown_file(path: Path, facts: dict | None = None, waivers: dict | N
         or tod_blocking
     )
     counts = Counter(item["code"] for report in inspections.values() for item in report["review_candidates"])
+    craft_hints = inspect_craft_hints(text)
     return {
         "status": "FAIL" if not passed else "REVIEW_REQUIRED" if counts else "PASS",
         "mechanical_status": "PASS" if passed else "FAIL",
@@ -916,6 +920,7 @@ def audit_markdown_file(path: Path, facts: dict | None = None, waivers: dict | N
         "physical_contradictions_count": len(physical_contradictions),
         "time_of_day_mismatches_count": len(tod_mismatches),
         "review_only": {
+            "craft_hint_counts": dict(Counter(item["code"] for item in craft_hints)),
             "shot_evidence_candidates": evidence["metrics"]["candidate_counts"],
             "dialogue_direction_group_count": len(direction["review_candidates"]),
             "dusk_day_scene_reuse_count": len(dusk_reviews),
@@ -933,6 +938,7 @@ def audit_markdown_file(path: Path, facts: dict | None = None, waivers: dict | N
         },
         "doc_issues": doc_issues,
         "samples": {
+            "craft_hints": craft_hints[:5],
             "shot_evidence_candidates": evidence["review_candidates"][:5],
             "scene_context_candidates": inspections["scene_context"]["review_candidates"][:5],
             "dialogue_direction_groups": direction["review_candidates"][:5],
@@ -969,7 +975,7 @@ def main() -> int:
     parser.add_argument("--waivers", type=Path, help="门禁豁免 JSON：{\"HUMANOID_RECURRING_SPEAKER_ON_COMPOSITE\": \"原因\"}，仅限需补图才能解决的门禁")
     parser.add_argument("--direction-details", action="store_true", help="输出对白演法硬错、模板与连续短镜的完整复审名单")
     parser.add_argument("--shot-evidence-details", action="store_true", help="列出镜内时空、站位和声音的完整定位与复核依据")
-    parser.add_argument("--review-details", action="store_true", help="完整稿全部冻结候选及硬错，可按批显示")
+    parser.add_argument("--review-details", action="store_true", help="完整稿的冻结候选、硬错与可选创作复看提示，可按批显示")
     parser.add_argument("--episodes", type=episode_scope, help="和 --review-details 配用，只显示本批，例如 6-10")
     args = parser.parse_args()
     if args.episodes is not None and not args.review_details:

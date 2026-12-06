@@ -28,7 +28,8 @@
 
 ```powershell
 $exporter = "$skillsRoot/humanoid-one-click/scripts/export_delivery.py"
-$inputs = @("--source", "已锁定基础分镜.md", "--manifest", "asset_manifest.json", "--project-config", "实际导演项目/state/project_config.json", "--title", "剧名", "--output", "交付/剧名")
+# 使用导演冻结并已由制图接收的文字包及其原回执
+$inputs = @("--source", "$textPack/分镜.md", "--expect-handoff-sha256", $receiptSha, "--manifest", "asset_manifest.json", "--project-config", "实际导演项目/state/project_config.json", "--title", "剧名", "--output", "交付/剧名")
 $audit = python -B -X utf8 $exporter @inputs --verify-only
 if ($LASTEXITCODE) { throw "图文核验未通过，见标准错误" }
 $audit | Set-Content -LiteralPath "实际导演项目/state/binding_check.json" -Encoding utf8
@@ -36,7 +37,7 @@ $audit | Set-Content -LiteralPath "实际导演项目/state/binding_check.json" 
 python -B -X utf8 $exporter @inputs
 ```
 
-- `--source` 使用导演的 `build_natural_timeline.py` 生成并经 `validate.py` 检查的未适配基础 MD。最终审改之后重锁源 MD 和哈希，再导出。
+- 新流程的 `--source` 取已接收文字包内的 `分镜.md`，`--expect-handoff-sha256` 取制图接收的同一回执。制图清单如果已登记 `text_handoff_sha256`，还会核对该值。V9 导出会复核实际写出的镜序、镜文和时窗，`batch_cut_review` 给出签收批数。旧包按原合同复核，旧工作稿仍可凭原稿、出镜证据、队列和实图做独立技术核验。使用裸稿时 `batch_cut_review=UNSIGNED_INPUT`。
 - 人物校验默认从 `--project-config` 同目录读取 `cast_coverage.json` 和 `base_image_prompt_batch.json`。仅传 `--cap` 时默认读取基础 MD 所在目录的 `state/`。分散保存的证据用 `--cast-coverage` 和 `--batch` 逐项指定。完整冻结包按 `handoff.json` 核对基础 MD、原文指纹、出镜证据和队列，跨机可离线验收。直接导出工作稿时，从导演配置的 `source_file` 或 `--original` 读取原剧本核对原行。历史稿缺人物证据时，回原文补审所涉范围，再执行正式导出。
 - 文字锚点模式直接消费已校验的基础 MD，旧版已绑定站位图的视图须回到对应的基础 MD。明确启用站位图时追加 `--layout-plan layout_plan.json`，使用导演 [站位适配器](../../ai-director-workflow/scripts/apply_layout_bindings_v2_26.py) 的 V2.27 计划结构，登记集、场、片定位和已审图证据。
 - `--manifest` 使用剧本生图的 [V2 资产清单](../../gpt-image25-asset-workflow/schemas/asset_manifest.schema.json)。`canonical_name` 使用无类别前缀、无类型尾码的完整逻辑名，`export_name` 根据 `asset_kind` 拼一次类别前缀。剧本原文带前缀时保留原文到逻辑名的映射。工作区中经实审采用的基础图用最终规范文件名保存，资产状态、`final_image` 与审图证据锚定该采用副本，成品目录的导出结果另记。所有路径按原包约定相对各自记录或为绝对路径。站位图由站位计划登记。

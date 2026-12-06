@@ -34,16 +34,18 @@ class Stage18SceneCatalogTests(unittest.TestCase):
             project = Path(folder)
             state = project / "state"
             state.mkdir()
-            (project / "原剧本.txt").write_text("第51集\n51-1 夜 外 木屋后窗\n窗外灯影晃动。", encoding="utf-8")
+            event = "窗外灯影晃动，木牌上印着“收镜点待定”。"
+            locked = "固定近景。窗外灯影晃动，木牌上印着“收镜点待定”。直切。"
+            (project / "原剧本.txt").write_text(f"第51集\n51-1 夜 外 木屋后窗\n{event}", encoding="utf-8")
             scene = compiled([WINDOW])[0]["scene"]
             cards, blocks = [], []
             for key, scene_key in zip(("51-1A", "51-1B", "51-1C"), (FIELD, WINDOW, FIELD)):
                 cards.append({"id": key, "episode": 51, "scene_id": "51-1", "shots": [
-                    {"source_uid": key, "duration_seconds": 4, "atom": {"text": "窗外灯影晃动。", "kind": "action"}}
+                    {"source_uid": key, "duration_seconds": 4, "atom": {"text": event, "kind": "action"}}
                 ]})
                 blocks.append(f"# 第51集｜场51-1｜片段{key}\n抽卡时长：4秒\n{BUILDER.DIRECT_MARKER}\n"
                               f"前缀：全程无BGM，无字幕。\n固定场景锚点：{scene_key}@[{scene_key}SC]。\n"
-                              "站位锁定：门窗紧闭，灯光从木框内透出。\n时长：4秒\n镜头1：窗外灯影晃动。")
+                              f"站位锁定：门窗紧闭，灯光从木框内透出。\n时长：4秒\n镜头1：{locked}")
             for name, data in [
                 ("project_config", {"source_file": "原剧本.txt", "episodes": [51]}),
                 ("production_plan", {"cards": cards}), ("source_scenes", [scene]),
@@ -60,10 +62,41 @@ class Stage18SceneCatalogTests(unittest.TestCase):
             records = json.loads(runtime.read_text("utf8"))["scenes"]
             self.assertEqual(["51-1"], [r["scene_id"] for r in records])
             self.assertEqual([[FIELD], [WINDOW], [FIELD]], [f["assets"]["scenes"] for f in records[0]["fragments"]])
-            self.assertEqual("VERIFIED_AGAINST_SOURCE", json.loads(qa.read_text("utf8"))["source_scene_order"])
+            report = json.loads(qa.read_text("utf8"))
+            self.assertEqual("VERIFIED_AGAINST_SOURCE", report["source_scene_order"])
+            self.assertEqual("APPROVED_CARD_TEXT", report["station_source"])
+            self.assertEqual("UPSTREAM_TEXT_REVIEW", report["station_continuity_review"])
+            self.assertIsNone(report["station_handoff_mismatch_count"])
             for path in (BUILDER.asset_prompt_output_path(output), BUILDER.asset_episode_index_output_path(output)):
                 self.assertEqual(1, path.read_text("utf8").count("### " + FIELD))
                 self.assertEqual(1, path.read_text("utf8").count("### " + WINDOW))
+            approved = output.read_text("utf8")
+            self.assertEqual(3, approved.count("镜头1：" + locked + "\n"))
+            # A raw card or a custom projector must not turn an offered object into a completed handoff.
+            bad = BUILDER.GENERIC_HANDOFF_CAMERA + "手伸出去，又收了回来。"
+            legacy = project / "07_最终Seedance中文导演提示词_整本.md"
+            legacy.write_text("\n".join(blocks).replace(locked, bad, 1), encoding="utf8")
+            retry = project / "retry"
+            retry.mkdir()
+            retry_args = [*args[:4], str(retry / "out.md"), "--qa", str(retry / "qa.json"),
+                          "--runtime-manifest", str(retry / "runtime.json")]
+            with patch.object(sys, "argv", retry_args), self.assertRaisesRegex(ValueError, "AUTHOR_SHOT_REQUIRED: 51-1A 镜头1"):
+                BUILDER.main()
+            self.assertEqual([], list(retry.iterdir()))
+            self.assertEqual(approved, output.read_text("utf8"))
+            self.assertIn("AUTHOR_SHOT_REQUIRED", str(VALIDATOR.validate_text(approved.replace(locked, bad, 1))))
+
+            # Old project flags cannot authorize the exporter to invent an opening position.
+            legacy.write_text("\n".join(blocks).replace("站位锁定：门窗紧闭，灯光从木框内透出。\n", "", 1), encoding="utf8")
+            with patch.object(sys, "argv", retry_args), self.assertRaisesRegex(ValueError, "51-1A 正式卡缺少唯一可用的文字站位"):
+                BUILDER.main()
+            self.assertEqual([], list(retry.iterdir()))
+
+    def test_resolving_visual_handles_preserves_spoken_and_printed_literals(self):
+        literal = "“阿禾@[阿禾CH]”【屏幕文字：系统提示音@[系统提示音CH]】"
+        shot = "阿禾@[阿禾CH]收回钥匙。" + literal
+        self.assertEqual("阿禾工装@[阿禾工装CH]收回钥匙。" + literal,
+                         BUILDER.replace_state_handles(shot, {"_asset_map": {"阿禾": "阿禾工装"}}))
 
     def test_return_cut_preserves_card_order_and_both_asset_documents(self):
         records = compiled([FIELD, WINDOW, FIELD])

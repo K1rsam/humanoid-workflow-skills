@@ -23,6 +23,7 @@ from cast_coverage import validate_cast_coverage
 from source_asset_bindings import validate_action_bindings
 from source_scene_order import build_source_scene_order, check_source_scene_order
 from shot_timing import project_segment_cap
+from batch_review_evidence import AwaitingIndependentReview, attach_cut_evidence
 from featured_casting import validate_featured_casting
 from legacy_v5 import asset_plan_review as v5_asset_plan
 from legacy_v5.shot_evidence import inspect_shot_evidence as inspect_v5_shots
@@ -34,8 +35,13 @@ ACTION_SCHEMA = "humanoid-text-handoff/v4"
 SHOT_SCHEMA = "humanoid-text-handoff/v5"
 EXTENDED_SCHEMA = "humanoid-text-handoff/v6"
 FEATURED_SCHEMA = "humanoid-text-handoff/v7"
-SCHEMA = "humanoid-text-handoff/v8"
-FEATURED_SCHEMAS = (FEATURED_SCHEMA, SCHEMA)
+SCENE_SCHEMA = "humanoid-text-handoff/v8"
+SCHEMA = "humanoid-text-handoff/v9"
+SCENE_SCHEMAS = (SCENE_SCHEMA, SCHEMA)
+FEATURED_SCHEMAS = (FEATURED_SCHEMA, *SCENE_SCHEMAS)
+EXTENDED_SCHEMAS = (EXTENDED_SCHEMA, *FEATURED_SCHEMAS)
+SHOT_SCHEMAS = (SHOT_SCHEMA, *EXTENDED_SCHEMAS)
+ACTION_SCHEMAS = (ACTION_SCHEMA, *SHOT_SCHEMAS)
 CAST = "state/cast_coverage.json"
 MD, PROMPTS, INDEX = "分镜.md", "三库生图提示词.md", "资产集数索引.md"
 QUEUE, CONFIG, PLAN = "state/base_image_prompt_batch.json", "state/project_config.json", "state/layout_plan.json"
@@ -155,10 +161,10 @@ def check_external_refs(config, queue):
 
 
 def checked_reviews(records, parts, md_hash, src_hash, cast=None, *, direction_text=None, schema=SCHEMA,
-                    inspections=None):
+                    inspections=None, original=None, issuing=False):
     direction = None
     if direction_text is not None:
-        if schema in (EXTENDED_SCHEMA, FEATURED_SCHEMA, SCHEMA):
+        if schema in EXTENDED_SCHEMAS:
             reports = inspections if inspections is not None else quality.inspect_review_sources(direction_text)
             direction = index_direction_reports(direction_text, reports.values())
         else:
@@ -170,6 +176,8 @@ def checked_reviews(records, parts, md_hash, src_hash, cast=None, *, direction_t
     covered = set()
     clean = []
     for row in records:
+        if schema == SCHEMA and row.get("status") in ("SELF_REVIEW", "CANDIDATE"):
+            raise AwaitingIndependentReview("工作稿仅完成自检，保留为候选并交独立人员接审")
         require(row.get("status") == "PASS" and row.get("findings") == [], "独审尚有未解决问题")
         scope = episodes(row["episodes"])
         require(set(scope) <= parts.keys() and not covered.intersection(scope), "审阅集数重复或超出分镜")
@@ -189,6 +197,8 @@ def checked_reviews(records, parts, md_hash, src_hash, cast=None, *, direction_t
                 signed["direction_review"] = choices
         clean.append(signed)
     require(covered == parts.keys(), f"缺少独审集数 {sorted(parts.keys()-covered)}")
+    if schema == SCHEMA:
+        attach_cut_evidence(records, clean, direction_text, src_hash, original=original, issuing=issuing)
     return clean
 
 
@@ -373,7 +383,7 @@ def check_files(folder, expected_hash=None, *, allow_legacy=False, original=None
     legacy = info["schema"] == LEGACY_SCHEMA
     require(not legacy or allow_legacy, "旧文字包缺少原剧本逐镜人物核对。请从原稿补齐 cast_coverage.json，复审后以原包回执重新冻结。")
     previous = info["schema"] == CAST_SCHEMA
-    require(info["schema"] in (SCHEMA, FEATURED_SCHEMA, EXTENDED_SCHEMA, SHOT_SCHEMA, ACTION_SCHEMA, DESIGN_SCHEMA, CAST_SCHEMA, LEGACY_SCHEMA) and info["state"]=="TEXT_READY" and info["image_status"]=="PENDING",
+    require(info["schema"] in (*ACTION_SCHEMAS, DESIGN_SCHEMA, CAST_SCHEMA, LEGACY_SCHEMA) and info["state"]=="TEXT_READY" and info["image_status"]=="PENDING",
             "不是可接续的文字包")
     base={MD,PROMPTS,INDEX,QUEUE,CONFIG}
     if not legacy:
@@ -401,11 +411,11 @@ def check_files(folder, expected_hash=None, *, allow_legacy=False, original=None
     require(episodes(config["episodes"])==sorted(parts), "包内范围不符")
     require(lock_config(config, {}, src["sha256"], parts)==config, "包内开工配置缺失或冲突")
     scene_review = "NOT_RECORDED_UNDER_V8"
-    if info["schema"] == SCHEMA or original is not None:
+    if info["schema"] in SCENE_SCHEMAS or original is not None:
         scope = episodes(config["episodes"])
         if original is not None:
-            witness = build_source_scene_order(original, src["sha256"], scope)
-            if info["schema"] == SCHEMA:
+            witness = build_source_scene_order(original, src["sha256"], scope, legacy_docx=info["schema"] != SCHEMA)
+            if info["schema"] in SCENE_SCHEMAS:
                 require(witness == info.get("source_scene_order"), "原剧本的场序证据与冻结记录不符")
         else:
             witness = info.get("source_scene_order")
@@ -421,7 +431,7 @@ def check_files(folder, expected_hash=None, *, allow_legacy=False, original=None
     checked_queue=queue_rows(queue,None,collect_usage(parts),cast=cast,resolve_design=not (previous or legacy))
     if not legacy:
         validate_cast_coverage(cast, storyboard, checked_queue, src["sha256"])
-        if info["schema"] in (ACTION_SCHEMA, SHOT_SCHEMA, EXTENDED_SCHEMA, FEATURED_SCHEMA, SCHEMA):
+        if info["schema"] in ACTION_SCHEMAS:
             validate_action_bindings(cast, storyboard, checked_queue)
     if info["schema"] in FEATURED_SCHEMAS:
         validate_featured_casting(config, checked_queue, cast)
@@ -433,8 +443,8 @@ def check_files(folder, expected_hash=None, *, allow_legacy=False, original=None
         plan=load(folder/PLAN)
         check_plan(plan,(folder/MD).read_bytes(),folder,collect_usage(parts))
     reviews = checked_reviews(info["reviews"], parts, files[MD], src["sha256"], cast,
-                    direction_text=storyboard if info["schema"] in (ACTION_SCHEMA, SHOT_SCHEMA, EXTENDED_SCHEMA, FEATURED_SCHEMA, SCHEMA) else None,
-                    schema=info["schema"])
+                    direction_text=storyboard if info["schema"] in ACTION_SCHEMAS else None,
+                    schema=info["schema"], original=original)
     assets, pm, ix = describe(queue)
     require(info["assets"]==assets and pm==(folder/PROMPTS).read_bytes() and ix==(folder/INDEX).read_bytes(),
             "队列、三库提示词、索引或清单不一致")
@@ -443,11 +453,11 @@ def check_files(folder, expected_hash=None, *, allow_legacy=False, original=None
         checks["cast_coverage"] = "PASS"
     if not (previous or legacy):
         checks["character_design"] = "PASS"
-    if info["schema"] in (ACTION_SCHEMA, SHOT_SCHEMA, EXTENDED_SCHEMA, FEATURED_SCHEMA, SCHEMA):
+    if info["schema"] in ACTION_SCHEMAS:
         checks["source_asset_bindings"] = "PASS"
     if not (legacy or needs_design):
         check_prompt_batch(checked_queue, config, current_casting=info["schema"] in FEATURED_SCHEMAS)
-    if info["schema"] in (SHOT_SCHEMA, EXTENDED_SCHEMA, FEATURED_SCHEMA, SCHEMA):
+    if info["schema"] in SHOT_SCHEMAS:
         checks["asset_plan_review"] = "PASS"
         require(isinstance(info.get("asset_plan_review"), list), "缺资产预审记录")
         reviewer = v5_asset_plan if info["schema"] == SHOT_SCHEMA else prompts
@@ -459,22 +469,25 @@ def check_files(folder, expected_hash=None, *, allow_legacy=False, original=None
     receipt = {"schema":info["schema"],"state":state,"image_status":"PENDING","sha256":digest(raw),
             "episodes":len(parts),"base_assets":len(queue),"batch":QUEUE,"config":CONFIG,
             "source_scene_order":scene_review}
+    if info["schema"] == SCHEMA:
+        receipt["batch_cut_review"] = {"verified_batches": len(reviews), "roles": "DECLARED_SEPARATE",
+                                       "source": "VERIFIED_FROM_ORIGINAL" if original is not None else "CHECKED_AT_FREEZE"}
     if info["schema"] == DESIGN_SCHEMA:
         receipt["source_asset_review"] = "NOT_RECORDED_IN_V3"
-    if info["schema"] in (SHOT_SCHEMA, EXTENDED_SCHEMA, FEATURED_SCHEMA, SCHEMA):
+    if info["schema"] in SHOT_SCHEMAS:
         # Each candidate ID has just been matched once by checked_reviews.
         retained = sum(len(choice["ids"]) for row in reviews for choice in row.get("direction_review", []))
         receipt["shot_review"] = {"candidate_groups": retained, "signed_retained": retained,
                                   "open_groups": 0, "observed_hard_errors": 0}
     else:
         receipt["shot_review"] = "NOT_RECORDED_UNDER_V5"
-    if info["schema"] in (SHOT_SCHEMA, EXTENDED_SCHEMA, FEATURED_SCHEMA, SCHEMA):
+    if info["schema"] in SHOT_SCHEMAS:
         receipt["asset_plan_review"] = {"reuse_candidates": len(asset_plan["reuse_candidates"]),
                                         "casting_reviews": len(asset_plan["casting_reviews"]),
                                         "open_groups": 0}
     else:
         receipt["asset_plan_review"] = "NOT_RECORDED_UNDER_V5"
-    receipt["extended_review"] = "VERIFIED_UNDER_V6" if info["schema"] in (EXTENDED_SCHEMA, FEATURED_SCHEMA, SCHEMA) else "NOT_RECORDED_UNDER_V6"
+    receipt["extended_review"] = "VERIFIED_UNDER_V6" if info["schema"] in EXTENDED_SCHEMAS else "NOT_RECORDED_UNDER_V6"
     return receipt
 
 
@@ -525,7 +538,7 @@ def build(args, folder):
     cast = load(cast_path)
     inspections = quality.inspect_review_sources(text)
     reviews=checked_reviews([load(p) for p in args.review],parts,digest(body),source_hash,cast,
-                            direction_text=text, inspections=inspections)
+                            direction_text=text, inspections=inspections, original=args.source, issuing=True)
     layout.validate_source(text)
     lines,fragments=layout.source_fragments(text)
     for seg in fragments:
@@ -671,7 +684,7 @@ def main(argv=None):
     verify=modes.add_parser("verify")
     verify.add_argument("folder",type=Path)
     verify.add_argument("--expect-sha256")
-    verify.add_argument("--original", type=Path, help="可选，用同一份原剧本额外复验场序，包括已签旧包")
+    verify.add_argument("--original", type=Path, help="用同一份原剧本复验场序，并重验 V9 独审的原文摘句")
     scope=modes.add_parser("scope-hash",help="计算一批实际独审集数的分镜正文摘要")
     scope.add_argument("storyboard",type=Path)
     scope.add_argument("episodes",help="如 6-10")
@@ -689,6 +702,10 @@ def main(argv=None):
             result=freeze(args)
         else:
             result=check_files(args.folder.absolute(),args.expect_sha256,original=args.original)
+    except AwaitingIndependentReview as err:
+        print(json.dumps({"status": "CANDIDATE_AWAITING_INDEPENDENT_REVIEW", "error": str(err)}, ensure_ascii=False),
+              file=sys.stderr)
+        return 1
     except (OSError,ValueError,TypeError,KeyError,UnicodeError,AttributeError) as err:
         print(json.dumps({"status":"FAIL","error":str(err)},ensure_ascii=False),file=sys.stderr)
         return 1

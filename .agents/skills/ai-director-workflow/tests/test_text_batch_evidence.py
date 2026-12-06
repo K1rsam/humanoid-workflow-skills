@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from pathlib import Path
+import json
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
@@ -29,6 +31,35 @@ class BatchEvidenceTest(unittest.TestCase):
         self.ledger = self.root / 'reviews.sqlite'
         self.base = ''.join(episode(i) for i in range(1, 7))
         self.md.write_text(self.base, encoding='utf-8')
+
+    def test_brief_cli_returns_selected_source_direct_assets_and_real_neighbor(self):
+        self.file.write_text("第1集\n1-1 室内\n此前的话。\n第2集\n2-1 夜 内\n甲：看清了吗？\n\n乙：清楚。\n第3集\n3-1\n后来才揭晓。", encoding="utf8")
+        self.md.write_text(self.base, encoding="utf8")
+        queue = self.root / "assets.json"
+        queue.write_text(json.dumps([
+            {"reference": "木盒PR", "episodes": [1, 2], "prompt": "绘图细节"},
+            {"reference": "母版CH", "episodes": [], "required_for_episodes": [2]},
+        ]), encoding="utf8")
+        argv = [sys.executable, "-B", "-X", "utf8", evidence.__file__, "brief", str(self.file),
+                "--episodes", "2", "--assets", str(queue), "--previous-md", str(self.md)]
+        result = json.loads(subprocess.check_output(argv))
+        self.assertEqual(result["episodes"], [{"episode": 2, "start_line": 4, "end_line": 8,
+                          "source_text": "第2集\n2-1 夜 内\n甲：看清了吗？\n\n乙：清楚。"}])
+        self.assertEqual(result["assets"], [{"reference": "木盒PR", "episodes": [2]}])
+        self.assertEqual(result["previous"]["md_sha256"], evidence.digest(self.md.read_bytes()))
+        self.assertIn("第1集收镜", result["previous"]["last_shot"])
+        self.assertNotIn("第1集开镜", result["previous"]["last_shot"])
+        self.assertNotIn("绘图细节", str(result))
+
+    def test_brief_fails_on_wrong_source_missing_scope_or_missing_neighbor(self):
+        self.file.write_text("第2集\n2-1\n甲进门。\n第4集\n4-1\n乙离开。", encoding="utf8")
+        with self.assertRaisesRegex(ValueError, "指纹"):
+            evidence.batch_material(self.file, range(2, 3), None, None, "0"*64)
+        with self.assertRaisesRegex(ValueError, "范围"):
+            evidence.batch_material(self.file, range(2, 5), None, None)
+        self.md.write_text(episode(3), encoding="utf8")
+        with self.assertRaisesRegex(ValueError, "相邻的第2集"):
+            evidence.batch_material(self.file, range(4, 5), None, self.md)
 
     def test_inferred_first_and_metadata(self):
         self.file.write_text("剧名\n1-1 夜 内 病房\n人物：陈峰\n△桌角有钥匙。\n第2集 门\n场景：走廊\n时间：夜／内\n人物：小陆\n小陆：我来取。\n", encoding='utf-8')

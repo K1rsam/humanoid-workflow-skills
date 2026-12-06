@@ -92,9 +92,9 @@ Raw卡在资产finalizer前依次运行：
 
 1. `enforce_split_dialogue_owner.py`
 2. `rebalance_single_relation_coverage_v2_20_11.py --exchange-ledger ... --strict-current-exchange`
-3. `enforce_clean_single_closeup_v2_20_6.py --apply`
-4. `enforce_current_exchange_pair_v2_20_8.py --reaction-ledger ... --apply`
-5. `enforce_dialogue_action_reaction_coverage_v2_20_9.py --apply`
+3. `enforce_clean_single_closeup_v2_20_6.py` 读取待核机位
+4. `enforce_current_exchange_pair_v2_20_8.py --reaction-ledger ...` 核实际说者和受话人
+5. `enforce_dialogue_action_reaction_coverage_v2_20_9.py` 核源动作与真实反应，主创据原场局修
 6. `finalize_seedance_prompt.py`
 
 Skill17前实际运行：

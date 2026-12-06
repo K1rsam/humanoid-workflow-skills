@@ -2,12 +2,12 @@
 name: ai-director-workflow
 description: 当用户输入“调用导演”时必须使用此整本工作流。按指定阶段处理完整中文或双语短剧剧本，保留逐字真源、Natural Runtime、表演、文字站位锚点、空间道具连续、镜头决策、动作/VFX、跨卡接口和全部QA，以只读SoulInk v28层交付分镜、资产提示词库和集数索引。Humanoid 默认使用文字锚点，站位图按用户当次启用。
 metadata:
-  version: 2.35.8
-  humanoid_release: "2.2.9"
+  version: 2.36.0
+  humanoid_release: "2.3.0"
   status: production
 ---
 
-# AI Director Orchestrator V2.35.8
+# AI Director Orchestrator V2.36.0
 
 ## Humanoid 项目交付
 
@@ -26,6 +26,8 @@ metadata:
 一键传入的媒介、审美方向及参考用途由 03 写入视觉圣经，供三库提示词、摄影构图和 14 的视觉前缀共用。画幅、模型及有效上限读同一导演项目配置。单独调用导演沿用本剧已选媒介及视觉参考，媒介与光影分支执行 [原包光影与画面质感](references/lighting_material_v21.md)。
 
 一键和单独调用导演共用 [片长与分段规则](references/pacing_v21.md#场次优先的分段)。Seedance 2.0 的生成片段为 4–15 秒，Seedance 2.5 为 4–30 秒，且服从已锁的更低上限。短于 4 秒的片段返回 05 调整。逐对审查同场片界并合并能连续承载的碎片。片内单镜按声画节奏定时。
+
+02 从正本抓住一场中人物改变决定或观众改变判断的那一拍，07 写到可见动作或可听声音，11 据此决定机位和切点。整编读同一份工作稿，先验所见所闻的顺序和当时的持物，再做局修。长剧用 [本批原文、资产与上批末镜](references/text_batch_evidence.md) 供三岗共用，独审以本批正本对照实际渲染镜文。
 
 05–18 共用[节奏与声窗](references/pacing_v21.md)、[仿真人镜头规则](references/humanoid_live_action.md)和[表演、摄影与岗位交接](references/humanoid_craft_and_roles.md)。按同一源稿先排声音与动作，再决定切点和片界。每个片段的前缀以“全程无BGM，无字幕。”开头。长剧正常分批精编，作者手写逐镜声画，机械处理格式、时间与核验。每批及全集运行 `scripts/humanoid_prompt_quality.py <分镜MD> --cap <已锁上限>`；新剧本从 01 起按[场头与接缝证据](references/text_batch_evidence.md)运行 `source`，核对源材料与所选范围；整编及独审用 `seams` 查看实际首末镜，`approve` 登记已读边界，文字定稿前以 `seams --require-reviewed` 复验。阶段状态只保存当前证据路径与哈希。
 
@@ -136,20 +138,20 @@ metadata:
 
 ## 分镜策略（摘要；唯一依据仍是 references/）
 
-先读`references/wusui_storyboard_baseline_v2_27.md`：场次优先、完整交流/动作单元、净单人对白与动作中景搭配、同侧关系位和有因切镜。样稿分布不是镜长、镜数或片长配额。对白按完整句或自然语意安排；普通对白优先说话人；净单人近景 : 当前对子关系位 = 4 : 1；净单人不得有关系前景；大景只在空间、走位/群体地理、规模揭示或动作/VFX路径需要时使用；每镜包含有来源的摄影机运动或明确固定理由；Prompt执行控制采用`MUST_CONTROL / STRONGLY_CONTROL / INFERABLE / DROP`预算，1–3秒对白只保留一条最关键的声音或可见节拍。
+先读`references/wusui_storyboard_baseline_v2_27.md`：场次优先、完整交流/动作单元、净单人对白与动作中景搭配、同侧关系位和有因切镜。样稿分布不是镜长、镜数或片长配额。对白按完整句或自然语意安排；当面对白先建立说者。隔门、电话或原文延迟揭面时，按当下的可见范围和真实声源调度。4:1 适用于已选定的单人视点范围；净单人不得有关系前景；大景只在空间、走位/群体地理、规模揭示或动作/VFX路径需要时使用；每镜包含有来源的摄影机运动或明确固定理由；Prompt执行控制采用`MUST_CONTROL / STRONGLY_CONTROL / INFERABLE / DROP`预算，1–3秒对白只保留一条最关键的声音或可见节拍。
 
 ## V2.28 强制后编译链
 
 1. Skill14生成 *.raw.md（按卡分批，见执行协议“并行编译”）。
 2. 建立 asset_inventory、current_exchange_pair_ledger、reaction_impact_ledger。
-3. 运行已由作者选定的片内对白归属、说话人/大景、4:1、净单人、当前对子与反应覆盖enforcers。
+3. 对作者已选定的对白归属、画面主体、景别和反应运行对应检查。摄影、听者或肩位需要调整时，由整编回到原场手改指定镜头，创作类 enforcer 采用只读模式。
 4. 运行 scripts/enforce_compact_shot_format_v2_21_0.py --apply。
 5. 运行 scripts/finalize_seedance_prompt.py；多卡优先 scripts/finalize_seedance_prompts_batch_v2_21_0.py。
 6. 运行 scripts/run_all_gates_v2_28.py --project <project>：一次完成Prompt预算、静态锚点纯净、动作delta/道具守恒、terminal reducer、跨卡edit-interface、直接执行区语义、人物表演Gate、runtime关键路径、4:1专项、qa_validate与发布契约的全部校验，输出`state/gates_v2_28_report.json`。
 7. 读取失败码清单：任何FAIL/RETURN_UPSTREAM按执行协议只回炉最小依赖链并重跑`run_all_gates_v2_28.py`；禁用“凭感觉重写全文”。
 8. 正式卡最终化后写入`formal_sha256`；时间戳版（若需要）只由`render_timestamp_shot_prompts_v2_21_1.py`机械编译。
-9. 全PASS后，Skill16评分按`references/scoring_rubric.md`从Gate报告与分域证据机械汇总（不再整读全部卡）；Skill17只读评分与失败码签发PASS+LOCKED/NEEDS_REVIEW。
-10. Skill17通过后，运行`.agents/skills/18-soulink-v28-export/scripts/build_natural_timeline.py`编译锁定基础MD，运行同目录`validate.py`验收。冻结阶段使用含文字锚点的基础 MD、当次导演和资产设计共同确认的 `base_image_prompt_batch.json` 和已审记录执行交接协议的 freeze/verify。仅在后续制图已授权、站位图已采用时生成 final 绑定视图。
+9. 16 从门禁报告与分域证据汇总技术评分。17 在同批正本和整编稿上完成独审，再锁定可供 18 投影的正式卡。18 的实际渲染稿用于文字交接签收，原场内容落点或镜文变化时要对应到新稿复核。
+10. Skill17通过后，运行`.agents/skills/18-soulink-v28-export/scripts/build_natural_timeline.py`编译锁定基础MD，运行同目录 `validate.py 分镜.md --source <正本>` 验收，局部制作同时传入本次 `--episodes`。冻结阶段使用含文字锚点的基础 MD、当次导演和资产设计共同确认的 `base_image_prompt_batch.json` 和已审记录执行交接协议的 freeze/verify。仅在后续制图已授权、站位图已采用时生成 final 绑定视图。
 
 任何raw、缓存、失败报告或未finalize文本不得进入正式ZIP。
 

@@ -4,6 +4,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from zipfile import ZipFile
 from unittest.mock import patch
 from argparse import Namespace
 from pathlib import Path
@@ -63,6 +64,9 @@ class TestHandoff(unittest.TestCase):
                         cast=[dict(id="keeper",ref="掌柜冬装CH",shots=[1],lines=[2])])])
         self.file("cast_coverage.json",self.coverage)
         self.review_data=dict(status="PASS",findings=[],source_sha256=handoff.digest(self.source.read_bytes()),
+                              participants=dict(author="work-A", finisher="edit-B", reviewer="read-C"),
+                              cut_evidence=dict(scene="1-1", segment=1, shot=1, source_line=2, source_quote="右指停在末行",
+                                                shot_quote="右手指腹停在末行", judgment="指腹停在末行，观众跟掌柜在此处核住账目。"),
                               episodes=[1],storyboard_sha256=handoff.digest(self.story.read_bytes()),
                               cast_sha256=handoff.cast_scope_hash(self.coverage,[1]))
         self.review=file("review.json",self.review_data)
@@ -77,6 +81,7 @@ class TestHandoff(unittest.TestCase):
         self.coverage["sources"][0]["line"] = 3
         self.coverage["cards"][0]["cast"][0]["lines"] = [3]
         self.file("cast_coverage.json", self.coverage)
+        self.review_data["cut_evidence"]["source_line"] = 3
         self.review_data.update(source_sha256=source_sha, cast_sha256=handoff.cast_scope_hash(self.coverage, [1]))
         self.file("review.json", self.review_data)
 
@@ -99,6 +104,124 @@ class TestHandoff(unittest.TestCase):
         (folder / handoff.MANIFEST).write_bytes(handoff.packed(manifest))
         with self.assertRaisesRegex(ValueError, "源场序"):
             handoff.check_files(folder)
+
+    def test_independent_cut_must_use_this_source_and_physical_shot(self):
+        self.set_numbered_original()
+        original = self.review_data["cut_evidence"]
+        for change, message in [
+            ({"shot": 2}, "镜文"),
+            ({"source_line": 2, "source_quote": "柜台"}, "正本第2行"),
+            ({"source_quote": "右手握紧"}, "原文摘句"),
+            ({"shot_quote": "账页下沿"}, "镜文摘句"),
+            ({"shot_quote": "@[掌柜冬装CH]"}, "实际动作"),
+            ({"judgment": "审核通过。"}, "judgment"),
+            ({"judgment": "很好。"}, "judgment"),
+            ({"judgment": "没问题！"}, "judgment"),
+            ({"judgment": "看得很清楚。"}, "judgment"),
+        ]:
+            with self.subTest(change=change):
+                self.file("review.json", {**self.review_data, "cut_evidence": {**original, **change}})
+                with self.assertRaisesRegex(ValueError, message):
+                    handoff.freeze(self.args)
+                self.assertFalse(self.args.output.exists())
+        self.file("review.json", {k:v for k,v in self.review_data.items() if k != "cut_evidence"})
+        with self.assertRaisesRegex(ValueError, "cut_evidence"):
+            handoff.freeze(self.args)
+        for worker in ("work-A", "edit-B"):
+            self.file("review.json", {**self.review_data, "participants": {
+                **self.review_data["participants"], "reviewer": worker}})
+            with self.assertRaisesRegex(ValueError, "候选"):
+                handoff.freeze(self.args)
+
+    def test_source_title_cannot_be_a_batch_cut_witness(self):
+        from batch_review_evidence import original_quotes
+        body = "第1集\n1-1 柜台 日 内\n剧名：掌柜\n# 冬日的算盘\n掌柜核账。"
+        self.file("原文.txt", body)
+        lines = original_quotes(self.source, handoff.digest(self.source.read_bytes()), {1}, {2, 3, 4, 5})
+        self.assertEqual(lines, {5: (1, "1-1", "掌柜核账。")})
+
+    def test_bare_model_does_not_identify_review_assignment_but_short_judgment_can_pass(self):
+        row = self.review_data
+        for name in ("Astra", "gpt-6.2-astra", "Ｇｅｍｉｎｉ　３　Ｐｒｏ", "Claude Sonnet 4.5"):
+            with self.subTest(name=name):
+                self.file("review.json", {**row, "participants": {**row["participants"], "reviewer": name}})
+                with self.assertRaisesRegex(ValueError, "执行主体标识"):
+                    handoff.freeze(self.args)
+        self.file("review.json", {**row, "participants": {**row["participants"], "reviewer": "gemini/job-31"},
+                                  "cut_evidence": {**row["cut_evidence"], "judgment": "停指露了疑心。"}})
+        self.assertEqual(handoff.freeze(self.args)["state"], "TEXT_READY")
+
+    def test_v9_offline_witness_old_v8_and_image_entry(self):
+        self.set_numbered_original()
+        receipt = handoff.freeze(self.args)
+        folder = self.args.output
+        self.assertEqual(receipt["batch_cut_review"]["verified_batches"], 1)
+        with_original = handoff.check_files(folder, receipt["sha256"], original=self.source)
+        self.assertEqual(with_original["batch_cut_review"]["source"], "VERIFIED_FROM_ORIGINAL")
+        self.assertEqual(with_original["sha256"], receipt["sha256"])
+        self.assertTrue(handoff.prompts.current_casting_for_batch(folder / handoff.QUEUE))
+        info = handoff.load(folder / handoff.MANIFEST)
+        seen = info["reviews"][0]["cut_evidence"]
+        seen["source_line"] = 4
+        (folder / handoff.MANIFEST).write_bytes(handoff.packed(info))
+        with self.assertRaisesRegex(ValueError, "签发"):
+            handoff.check_files(folder)
+        with self.assertRaisesRegex(ValueError, "签发"):
+            handoff.prompts.current_casting_for_batch(folder / handoff.QUEUE)
+        del info["reviews"][0]["cut_evidence"], info["reviews"][0]["participants"]
+        info["schema"] = handoff.SCENE_SCHEMA
+        (folder / handoff.MANIFEST).write_bytes(handoff.packed(info))
+        old = handoff.check_files(folder, original=self.source)
+        self.assertEqual(old["source_scene_order"]["status"], "VERIFIED_FROM_ORIGINAL")
+        self.assertNotIn("batch_cut_review", old)
+        self.source.unlink()
+        self.assertEqual(handoff.check_files(folder, old["sha256"])["state"], "TEXT_READY")
+
+    def test_signed_v8_word_source_uses_its_original_line_coordinates(self):
+        self.set_numbered_original()
+        source = self.root / "正本.docx"
+        ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        para = lambda text: f"<w:p><w:r><w:t>{text}</w:t></w:r></w:p>"
+        body = "".join(para(line) for line in self.source.read_text("utf-8").splitlines())
+        doc = f'<w:document xmlns:w="{ns}"><w:body><w:del>{para("旧封面")}</w:del>{body}</w:body></w:document>'
+        with ZipFile(source, "w") as archive:
+            archive.writestr("word/document.xml", doc.encode())
+        self.args.source = source
+        sha = handoff.digest(source.read_bytes())
+        self.coverage["source_sha256"] = sha
+        self.file("cast_coverage.json", self.coverage)
+        self.review_data.update(source_sha256=sha, cast_sha256=handoff.cast_scope_hash(self.coverage, [1]))
+        self.file("review.json", self.review_data)
+        handoff.freeze(self.args)
+        folder = self.args.output
+        info = handoff.load(folder / handoff.MANIFEST)
+        self.assertEqual(info["source_scene_order"]["episodes"][0]["scenes"][0]["line"], 2)
+        old_witness = handoff.build_source_scene_order(source, sha, [1], legacy_docx=True)
+        self.assertEqual(old_witness["episodes"][0]["scenes"][0]["line"], 3)
+        info.update(schema=handoff.SCENE_SCHEMA, source_scene_order=old_witness)
+        review = info["reviews"][0]
+        del review["cut_evidence"], review["participants"]
+        old_cast = handoff.load(folder / handoff.CAST)
+        old_cast["sources"][0]["line"] = 4
+        old_cast["cards"][0]["cast"][0]["lines"] = [4]
+        (folder / handoff.CAST).write_bytes(handoff.packed(old_cast))
+        info["files"][handoff.CAST] = handoff.digest(handoff.packed(old_cast))
+        review["cast_sha256"] = handoff.cast_scope_hash(old_cast, [1])
+        (folder / handoff.MANIFEST).write_bytes(handoff.packed(info))
+        receipt = handoff.check_files(folder, handoff.digest(handoff.packed(info)), original=source)
+        self.assertEqual(receipt["source_scene_order"]["status"], "VERIFIED_FROM_ORIGINAL")
+        import export_delivery as export
+        cast = export.CastInputs(old_cast, [], sha, source, "", "", None, "project", [1])
+        checked = export.check_rendered_scene_order(STORY, STORY, cast, receipt, old_witness)
+        self.assertEqual(checked["status"], "VERIFIED_FROM_ORIGINAL")
+
+    def test_v9_refuses_machine_authored_placeholder_bypassing_compiler(self):
+        bad = STORY.replace("左手压住账角", "左手压住账角，摄影机待补")
+        self.file("locked.md", bad)
+        self.file("review.json", {**self.review_data, "storyboard_sha256": handoff.digest(self.story.read_bytes())})
+        with self.assertRaisesRegex(ValueError, "待写内容"):
+            handoff.freeze(self.args)
+        self.assertFalse(self.args.output.exists())
 
     def test_scene_receipt_labels_unnumbered_source_and_signed_v7(self):
         receipt = handoff.freeze(self.args)
@@ -370,9 +493,16 @@ class TestHandoff(unittest.TestCase):
         for ep in (1,2):
             receipt={**self.review_data,"source_sha256":source_hash,"episodes":[ep],
                      "storyboard_sha256":handoff.scope_hash(parts,[ep]),"cast_sha256":handoff.cast_scope_hash(cast,[ep])}
+            receipt["cut_evidence"] = {**self.review_data["cut_evidence"], "scene": f"{ep}-1",
+                                       "source_line": ep * 2, "source_quote": "右指停在末行" if ep == 1 else "掌柜再次核账。"}
             self.args.review.append(self.file(f"review{ep}.json",receipt))
         record=handoff.freeze(self.args)
         self.assertEqual(record["episodes"],2)
+        second = handoff.load(self.args.review[1])
+        second["participants"]["author"] = "READ-c"
+        self.file("review2.json", second)
+        with self.assertRaisesRegex(ValueError, "同一执行主体"):
+            handoff.freeze(self.args)
 
     def test_missing_coverage_blocks_freeze_and_legacy_can_be_replaced(self):
         self.use_historical_cast_fields()

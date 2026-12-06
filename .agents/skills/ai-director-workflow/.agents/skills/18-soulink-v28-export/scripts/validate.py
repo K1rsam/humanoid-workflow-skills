@@ -15,6 +15,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "scripts"))
 from humanoid_prompt_quality import STATION_FRAMING, episode_scope, without_literal_text
+from shot_authoring import find_placeholder, instruction_prose
 
 
 SECTIONS = (
@@ -249,6 +250,10 @@ def _validate_compact_body(body: list[Line], duration_value: str, allowed_people
             errors.append(Diagnostic(line.number, "逐镜正文禁止“时长：N秒”；须改为连续累计时间段，如“0-7秒：”"))
         if any(line.text.startswith(prefix) for prefix in ("内容：", "运镜：", "镜头光影：", "镜头衔接：")):
             errors.append(Diagnostic(line.number, "片段正文禁止拆分镜头字段；镜头提示词必须写在同一行"))
+        if shot := SHOT_PROMPT.fullmatch(line.text):
+            if unresolved := find_placeholder(shot[2]):
+                errors.append(Diagnostic(line.number, f"AUTHOR_SHOT_REQUIRED 镜头{shot[1]}「{unresolved}」"))
+            visual = instruction_prose(shot[2])
         if POST_ADDED_SUBTITLE.search(visual):
             errors.append(Diagnostic(line.number, "提示词禁止后期字幕或人物介绍条指令"))
         if "特效按源点→路径→接触→结果" in visual:
@@ -600,7 +605,10 @@ def _validate_storyboard_prompt_line(line: Line, seconds: int, errors: list[Diag
     if not prompt:
         errors.append(Diagnostic(line.number, "镜头标题后须写“0-4秒。完整提示词”且正文与时间段同一行"))
         return
-    text = prompt.group(3)
+    raw = prompt.group(3)
+    if unresolved := find_placeholder(raw):
+        errors.append(Diagnostic(line.number, f"AUTHOR_SHOT_REQUIRED「{unresolved}」"))
+    text = instruction_prose(raw)
     if POST_ADDED_SUBTITLE.search(text):
         errors.append(Diagnostic(line.number, "提示词禁止后期字幕或人物介绍条指令"))
     if "特效按源点→路径→接触→结果" in text:
@@ -613,7 +621,7 @@ def _validate_storyboard_prompt_line(line: Line, seconds: int, errors: list[Diag
         errors.append(Diagnostic(line.number, "同镜同时要求固定机位和移动摄影，须保留一条可执行路径"))
     if text.rstrip(" \t\r\n。！？!?；;，,").endswith(("屏幕中浮现出", "面板中浮现出", "画面中浮现出")):
         errors.append(Diagnostic(line.number, "非对白可见事件被截成半句"))
-    semantic_length = len(re.sub(r"@\[[^\]]+\]", "", text))
+    semantic_length = len(re.sub(r"@\[[^\]]+\]", "", raw))
     budget = 100 if seconds <= 2 else 160 if seconds <= 5 else 220
     if semantic_length > budget:
         errors.append(Diagnostic(line.number, f"镜头语义正文{semantic_length}字，超过{seconds}秒档预算{budget}字"))

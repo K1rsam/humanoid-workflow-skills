@@ -226,21 +226,28 @@ def read_cast_inputs(args, config, records) -> CastInputs:
                       registry, config.get("image_aesthetic_profile", "project"), config.get("episodes"))
 
 
-def check_frozen_cast_inputs(source_path: Path, source_bytes: bytes, cast: CastInputs) -> tuple[dict | None, dict | None]:
+def check_frozen_cast_inputs(source_path: Path, source_bytes: bytes, cast: CastInputs,
+                             expected_sha: str | None = None) -> tuple[dict | None, dict | None]:
     """If exporting a portable package, consume exactly its reviewed inputs."""
-    if source_path.name != "分镜.md" or not (source_path.parent / "handoff.json").is_file():
-        return None, None
     import text_handoff as handoff
     folder = source_path.parent
+    manifest = folder / handoff.MANIFEST
+    if source_path.name != handoff.MD or not manifest.is_file():
+        if expected_sha is not None or manifest.is_file() and handoff.load(manifest).get("schema") == handoff.SCHEMA:
+            raise ValueError("本次导出已绑定文字包回执，须传入对应完整文字包的分镜.md")
+        return None, None
     raw = (folder / handoff.MANIFEST).read_bytes()
     info = json.loads(raw.decode("utf-8-sig"))
-    receipt = handoff.check_files(folder, transaction.digest(raw))
+    actual_sha = transaction.digest(raw)
+    if expected_sha is not None and expected_sha != actual_sha:
+        raise ValueError("最终导出的文字包与采用的文字回执 SHA-256 不符")
+    receipt = handoff.check_files(folder, actual_sha, original=cast.original if info["schema"] == handoff.SCHEMA else None)
     if (info["files"].get(handoff.MD) != transaction.digest(source_bytes)
             or info["source"]["sha256"] != cast.source_sha256
             or info["files"].get(handoff.CAST) != cast.ledger_sha256
             or info["files"].get(handoff.QUEUE) != cast.queue_sha256):
         raise ValueError("当前基础分镜、原文指纹、出镜证据或生图队列与已冻结文字包不一致，请复核后重新冻结")
-    return receipt, info.get("source_scene_order") if info["schema"] == handoff.SCHEMA else None
+    return receipt, info.get("source_scene_order") if info["schema"] in handoff.SCENE_SCHEMAS else None
 
 
 def check_rendered_scene_order(base_md, rendered_md, cast, packet, witness):
@@ -248,7 +255,7 @@ def check_rendered_scene_order(base_md, rendered_md, cast, packet, witness):
     import text_handoff as handoff
     from source_scene_order import storyboard_scene_order
 
-    if packet is not None and packet["schema"] != handoff.SCHEMA and cast.original is None:
+    if packet is not None and packet["schema"] not in handoff.SCENE_SCHEMAS and cast.original is None:
         # Old signed SoulInk packets used standalone episode and scene headings.
         # Preserve every occurrence without applying the V8 screenplay parser to
         # prose or quotations that these packets never agreed to validate.
@@ -263,7 +270,8 @@ def check_rendered_scene_order(base_md, rendered_md, cast, packet, witness):
     if scope != base_scope:
         raise ValueError("最终导出集范围与导演配置不一致")
     if cast.original is not None:
-        authoritative = handoff.build_source_scene_order(cast.original, cast.source_sha256, scope)
+        authoritative = handoff.build_source_scene_order(
+            cast.original, cast.source_sha256, scope, legacy_docx=packet is not None and packet["schema"] != handoff.SCHEMA)
         if witness is not None and witness != authoritative:
             raise ValueError("原剧本的场序证据与冻结记录不符")
         witness = authoritative
@@ -314,6 +322,7 @@ def main() -> int:
     parser.add_argument("--cast-coverage", type=Path, help="逐镜出镜人物证据，默认读取文字包 state/cast_coverage.json")
     parser.add_argument("--batch", type=Path, help="导演生图队列，默认读取出镜证据同目录的 base_image_prompt_batch.json")
     parser.add_argument("--original", type=Path, help="旧配置缺少原文指纹时提供实际原剧本")
+    parser.add_argument("--expect-handoff-sha256", help="制图接收的文字包回执 SHA-256，正式导出沿用")
     parser.add_argument("--gate-waivers", type=Path, help="兼容旧文字阶段待办记录；成品核验须通过全部硬门禁")
     parser.add_argument("--facts", type=Path, help="已审实图外观表 visual_facts.json")
     mode = parser.add_mutually_exclusive_group()
@@ -377,21 +386,35 @@ def main() -> int:
             raise ValueError("实图外观表须为以逻辑引用名为键、含可选 absent 字符串数组的对象")
         markdown, references = project_markdown(lines, fragments, cap, quality, video_aspect_ratio,
                                                 quality.load_waivers(args.gate_waivers), facts)
+        manifest = records.load(args.manifest)
+        if not isinstance(manifest, dict):
+            raise ValueError("制图清单须为 JSON 对象")
+        receipt_values = [v for v in (args.expect_handoff_sha256, manifest.get("text_handoff_sha256")) if v is not None]
+        if any(not isinstance(v, str) or not re.fullmatch(r"[a-fA-F0-9]{64}", v) for v in receipt_values):
+            raise ValueError("文字交接回执须为 64 位 SHA-256")
+        if len({v.lower() for v in receipt_values}) > 1:
+            raise ValueError("指定文字回执与制图清单的文字回执不一致")
+        expected_sha = receipt_values[0].lower() if receipt_values else None
         cast = read_cast_inputs(args, config, records)
-        packet, scene_witness = check_frozen_cast_inputs(args.source, source, cast)
+        packet, scene_witness = check_frozen_cast_inputs(args.source, source, cast, expected_sha)
         scene_review = check_rendered_scene_order(source.decode("utf-8-sig"), markdown, cast, packet, scene_witness)
         packet_sha = packet["sha256"] if packet else None
         sys.path.insert(0, str(SKILLS / "ai-director-workflow" / "scripts"))
         from cast_coverage import validate_cast_coverage
-        coverage = validate_cast_coverage(cast.ledger, markdown, cast.queue, cast.source_sha256, source_path=cast.original)
-        design_queue = cast.queue
         import text_handoff as handoff
+        if packet and packet["schema"] == handoff.SCHEMA:
+            from batch_review_evidence import rendered_shots
+            reviewed = rendered_shots(source.decode("utf-8-sig"))
+            if list(rendered_shots(markdown).items()) != list(reviewed.items()):
+                raise ValueError("最终渲染改变了独审签收的镜文、镜序或时窗")
+        coverage = validate_cast_coverage(cast.ledger, markdown, cast.queue, cast.source_sha256, source_path=cast.original,
+                                          legacy_docx=packet is not None and packet["schema"] != handoff.SCHEMA)
+        design_queue = cast.queue
         if packet_sha is None:
             uses = handoff.collect_usage(handoff.episode_parts(source.decode("utf-8-sig")))
             design_queue = handoff.queue_rows(cast.queue, records.load(cast.registry) if cast.registry else None,
                                               uses, cast=cast.ledger)
             handoff.check_prompt_batch(design_queue, {"image_aesthetic_profile": cast.aesthetic_profile})
-        manifest = records.load(args.manifest)
         images = index_approved_images(manifest, args.manifest.parent, layout_report, records)
         cast_images = records.validate_cast_images(manifest, cast.ledger, design_queue, require_approved=True,
                                                  manifest_base=args.manifest.parent,
@@ -411,6 +434,7 @@ def main() -> int:
             "cast_coverage_sha256": cast.ledger_sha256,
             "image_queue_sha256": cast.queue_sha256,
         }
+        summary["batch_cut_review"] = packet.get("batch_cut_review", "NOT_RECORDED_UNDER_V9") if packet else "UNSIGNED_INPUT"
         if packet_sha is not None:
             summary["text_handoff_sha256"] = packet_sha
         if args.verify_only:

@@ -24,6 +24,10 @@ from humanoid_prompt_quality import (
     audit_shot, episode_scope, rewrite_visual_text, with_opening, without_literal_text,
 )
 from qa_cinematic_decision_contract_v2_21_1 import evaluate_project as evaluate_cinematic_decisions
+from shot_authoring import (
+    GENERIC_ACTION_CAMERA, GENERIC_HANDOFF_CAMERA, GENERIC_SINGLE_ACTION_CAMERA,
+    GENERIC_VFX_BOILERPLATE, find_placeholder, instruction_prose,
+)
 from shot_timing import (
     MAXIMUM_SEGMENT_SECONDS,
     MINIMUM_SEGMENT_SECONDS,
@@ -44,10 +48,6 @@ LOCATOR = re.compile(r"\A\s*\d+-\d+[A-Z]+\s*\n")
 SPOKEN_UNIT = re.compile(r"[\u4e00-\u9fffA-Za-z0-9]")
 TIME_RANGE = re.compile(rf"^({SHOT_SECONDS})-({SHOT_SECONDS})秒：$")
 POST_ADDED_SUBTITLE = re.compile(r"\s*(?:【字幕：[^】]*】|\[字幕：[^\]]*\])\s*")
-GENERIC_VFX_BOILERPLATE = "特效按源点→路径→接触→结果；交互光不遮脸。"
-GENERIC_ACTION_CAMERA = "摄影机在行动轴同侧起幅，沿唯一动作方向跟拍，视线和呼吸随源事件变化，结果落定后落幅。"
-GENERIC_SINGLE_ACTION_CAMERA = "摄影机在行动轴同侧起幅，视线和呼吸随源事件变化，结果后落幅。"
-GENERIC_HANDOFF_CAMERA = "摄影机在行动轴同侧起幅，交接双方手部保持在动作通道内，沿唯一动作方向跟拍，结果后落幅。"
 VISIBLE_PERFORMANCE_CHAIN = re.compile(r"\s*本卡表演状态链：.*\Z", re.DOTALL)
 NON_DIALOGUE_INCOMPLETE_SUFFIXES = (
     "屏幕中浮现出",
@@ -630,11 +630,16 @@ def locked_station(direct: str) -> str:
 
 def replace_state_handles(text: str, scene: dict) -> str:
     mapping = scene.get("_asset_map") or dict(zip(scene.get("cast", []), scene.get("cast_assets", [])))
-    result = re.sub(r"(【字幕：[^】]*?)@\[[^\]]+\](】)", r"\1\2", text)
-    result = result.replace("系统提示音@[系统提示音CH]", "系统提示音@[系统SE]")
-    for base, state in sorted(mapping.items(), key=lambda item: len(item[0]), reverse=True):
-        result = result.replace(f"{base}@[{base}CH]", f"{state}@[{state}CH]")
-    return result
+    handles = sorted(mapping.items(), key=lambda item: len(item[0]), reverse=True)
+
+    def replace_visible(part: str) -> str:
+        part = re.sub(r"(【字幕：[^】]*?)@\[[^\]]+\](】)", r"\1\2", part)
+        part = part.replace("系统提示音@[系统提示音CH]", "系统提示音@[系统SE]")
+        for base, state in handles:
+            part = part.replace(f"{base}@[{base}CH]", f"{state}@[{state}CH]")
+        return part
+
+    return rewrite_visual_text(text, replace_visible, preserve_tags=False)
 
 
 def conditional_prefix(prefix: str, episode_has_system: bool) -> str:
@@ -695,101 +700,9 @@ def remove_post_added_subtitles(text: str) -> str:
     return rewrite_visual_text(text, lambda part: POST_ADDED_SUBTITLE.sub("", part)).strip()
 
 
-def refine_generic_shot_controls(text: str, shot: dict) -> tuple[str, dict]:
-    """Remove non-executable boilerplate and replace generic action camera wording."""
-    source = str((shot.get("atom") or {}).get("text") or "")
-    removed_vfx = GENERIC_VFX_BOILERPLATE in text
-    replaced_camera = any(template in text for template in (
-        GENERIC_ACTION_CAMERA, GENERIC_SINGLE_ACTION_CAMERA, GENERIC_HANDOFF_CAMERA,
-    ))
-    result = rewrite_visual_text(text, lambda part: part.replace(GENERIC_VFX_BOILERPLATE, ""))
-    if GENERIC_ACTION_CAMERA in result:
-        if any(token in source for token in ("系统", "面板", "屏幕", "图标", "红点", "扫描")):
-            camera = "摄影机在人物同侧小幅推进，人物反应与界面依次入焦，界面稳定后收镜。"
-            family = "ui_or_visual_information"
-        elif any(token in source for token in (
-            "开火", "枪响", "射中", "爆炸", "轰然", "撞", "击中", "砍", "刺", "挥刀", "扣动扳机", "按压", "推开", "甩开",
-        )):
-            camera = "摄影机固定在行动轴同侧，以中景完整呈现起势、接触和结果，在接触结果处收镜。"
-            family = "contact_or_impact"
-        elif any(token in source for token in (
-            "走进", "走出", "走去", "离开", "冲出", "冲来", "冲向", "跑", "追", "骑马", "策马", "驾", "驶来", "驶入", "漂移", "飞来", "飞向", "跃下", "坠", "摔落", "退开", "靠近", "登上", "下马", "上马",
-        )):
-            camera = "摄影机位于行动轴同侧，与移动主体平行跟移，保持屏幕运动方向，主体到达落点收镜。"
-            family = "moving_subject"
-        elif source.startswith("▲") and any(token in source for token in (
-            "日光", "皓月", "江边", "岸边", "山林", "营地", "城门", "大殿", "街道", "卧室", "房间", "餐桌", "演武场", "高台",
-        )):
-            camera = "摄影机从既定轴侧的环境中景缓慢推进至主体，空间关系清楚后收镜。"
-            family = "environment_reveal"
-        else:
-            if any(token in source for token in (
-                "起身", "站起", "坐下", "走到", "走向", "上前", "后退", "退后", "靠近", "转身", "弯腰", "蹲下",
-            )):
-                camera = "摄影机位于行动轴同侧，随主体动作小幅摇移，动作落点收镜。"
-                family = "contained_pose_or_position_change"
-            else:
-                camera = "行动轴同侧固定中景，保持主体和动作结果清楚，动作落点收镜。"
-                family = "contained_action"
-        result = rewrite_visual_text(result, lambda part: part.replace(GENERIC_ACTION_CAMERA, camera))
-    elif GENERIC_SINGLE_ACTION_CAMERA in result:
-        camera = "行动轴同侧固定单人近景，保持面部和当前动作清楚，反应落定收镜。"
-        family = "single_reaction_or_action"
-        result = rewrite_visual_text(result, lambda part: part.replace(GENERIC_SINGLE_ACTION_CAMERA, camera))
-    elif GENERIC_HANDOFF_CAMERA in result:
-        camera = "摄影机保持在行动轴同侧，仅沿道具从原持有者到接收者的路径短距横移，道具落手收镜。"
-        family = "prop_handoff"
-        result = rewrite_visual_text(result, lambda part: part.replace(GENERIC_HANDOFF_CAMERA, camera))
-    else:
-        family = "upstream_specific"
-    result = compact_prompt_language(result)
-    result = rewrite_visual_text(
-        result, lambda part: re.sub(r"[ \t]{2,}", " ", re.sub(r"[ \t]+([。；，])", r"\1", part)),
-    ).strip()
-    return result, {
-        "generic_vfx_removed": removed_vfx,
-        "generic_camera_replaced": replaced_camera,
-        "camera_family": family,
-    }
-
-
 def compact_prompt_language(text: str) -> str:
-    """Remove repeated camera jargon without changing source action or dialogue."""
-    return rewrite_visual_text(text, compact_visible_camera_prose, preserve_tags=False)
-
-
-def compact_visible_camera_prose(result: str) -> str:
-    result = re.sub(
-        r"(纯净单人近景|单人反应近景|单人近景)，固定clean single；",
-        r"\1；",
-        result,
-    )
-    result = result.replace("关系单人近景", "过肩关系近景")
-    result = result.replace("dirty OTS", "过肩构图").replace("dirtyOTS", "过肩构图")
-    result = result.replace(
-        "摄影机在交流轴同侧起幅，口型与视线清楚，发言落点后落幅。",
-        "同轴侧固定机位，落句收镜。",
-    )
-    result = result.replace(
-        "摄影机固定起幅，视线和口型清楚，发言落点后落幅。",
-        "同轴侧固定机位，落句收镜。",
-    )
-    result = result.replace(
-        "摄影机同侧固定起幅，画外信息落点后落幅。",
-        "同轴侧固定机位，画外信息结束收镜。",
-    )
-    result = result.replace(
-        "摄影机同侧起幅，视线与呼吸承接语义，落点后落幅。",
-        "摄影机同侧固定，画外台词结束收镜。",
-    )
-    result = re.sub(
-        r"(?P<subject>[^；。]+?)过肩关系近景，当前交流轴为[^；。]+?的视线连线；"
-        r"交流轴同侧机位过肩构图，(?P<shoulder>[^；。]+?)虚焦肩背作前景；"
-        r"同轴侧固定机位，落句收镜。",
-        r"\g<subject>过肩近景，\g<shoulder>虚焦肩背前景；同轴侧固定机位，落句收镜。",
-        result,
-    )
-    return result
+    """Legacy callers can normalize spacing. The shot itself belongs to the author."""
+    return rewrite_visual_text(text, lambda part: re.sub(r"[ \t]+([。；，])", r"\1", part))
 
 
 def spoken_units(text: str) -> int:
@@ -858,7 +771,7 @@ def split_camera(text: str) -> tuple[str, str, str]:
         if reconstructed != clean:
             raise ValueError("镜头正文拆分无法无损重建")
         return content, camera, clean
-    return clean, "固定在既定轴线同侧，以当前主体动作或对白落点收镜", clean
+    return clean, "", clean
 
 
 def prompt_story(text: str) -> str:
@@ -1467,12 +1380,7 @@ def main() -> int:
     source_shots_total = 0
     emitted_source_shots = 0
     subtitle_only_shots_removed = 0
-    generic_vfx_boilerplates_removed = 0
-    generic_action_cameras_replaced = 0
     syntactic_continuation_shots_merged = 0
-    station_handoff_mismatches = 0
-    station_duplicate_landmark_count = 0
-    station_entry_without_endpoint_count = 0
     for scene in scenes:
         scene_cards = cards_by_scene.get(scene["id"], [])
         if not scene_cards:
@@ -1499,16 +1407,14 @@ def main() -> int:
                 if not source_prompt:
                     subtitle_only_shots_removed += 1
                     continue
-                source_prompt, prompt_audit = refine_generic_shot_controls(source_prompt, shot)
-                generic_vfx_boilerplates_removed += int(prompt_audit["generic_vfx_removed"])
-                generic_action_cameras_replaced += int(prompt_audit["generic_camera_replaced"])
+                if unresolved := find_placeholder(source_prompt):
+                    raise ValueError(f"AUTHOR_SHOT_REQUIRED: {card['id']} 镜头{match.group(2)}「{unresolved}」；按已审原场补写当镜声画")
                 content, camera, reconstructed = split_camera(source_prompt)
                 issues = audit_shot(reconstructed, shot.get("visible_asset_refs"))
                 if issues:
                     raise ValueError(f"{card['id']} 镜头{match.group(2)} "
                                      + json.dumps(issues, ensure_ascii=False))
                 duration, evidence = approved_shot_duration(shot, Decimal(match.group(1)))
-                evidence.update(prompt_audit)
                 actor_tags = [
                     name for name, suffix in TAG.findall(without_literal_text(source_prompt))
                     if suffix == "CH" and "系统" not in name
@@ -1532,8 +1438,6 @@ def main() -> int:
             raise ValueError(f"场次删除后无叙事镜头：{scene['id']}")
         groups = locked_export_groups(beats, scene_cards, prompt_blocks, cap)
         fragments = []
-        scene_state = make_scene_state(scene)
-        seed_opening_state(scene_state, scene, beats[0])
         for fragment_index, ((start, end), card) in enumerate(zip(groups, scene_cards), 1):
             fragment_beats = beats[start:end]
             prefix = fragment_source_prefix(fragment_beats)
@@ -1541,43 +1445,26 @@ def main() -> int:
             source_block = prompt_blocks[fragment_beats[0]["source_card"]]["direct"]
             location = locked_card_location(scene, source_block)
             fixed_anchor = replace_state_handles(field(source_block, "固定场景锚点"), scene)
-            if project_config.get("humanoid_shot_binding_required") or field(source_block, "站位锁定"):
+            try:
                 station = locked_station(source_block)
-            else:
-                station, station_audit = serialize_station(
-                    scene, scene_state, fragment_beats, continuation=fragment_index > 1
-                )
-                station_duplicate_landmark_count += station_audit["duplicate_landmarks"]
-                station_entry_without_endpoint_count += station_audit["entry_without_endpoint"]
+            except ValueError as exc:
+                raise ValueError(f"{card['id']} {exc}") from exc
             # locked_export_groups already checked the exact sum against the integer card duration.
             total = int(sum(beat["duration"] for beat in fragment_beats))
             cursor = 0
             timeline = []
-            for local_index, beat in enumerate(fragment_beats):
+            for beat in fragment_beats:
                 next_cursor = cursor + beat["duration"]
-                if local_index == 0:
-                    transition = "从站位锁定直接起镜，动作与视线从未完成处开始"
-                elif local_index == len(fragment_beats) - 1:
-                    transition = "承接上一时段动作落点，保持轴线与屏幕方向；结果落定后形成片段终态"
-                else:
-                    transition = "承接上一时段动作或视线落点，人物位置与持物状态不重置"
                 timeline.append({
                     "start": cursor,
                     "end": next_cursor,
                     "content": beat["content"],
                     "camera": beat["camera"],
-                    "light": light_for(scene),
-                    "transition": transition,
                     "prompt": beat["source_prompt"],
                     "source_card": beat["source_card"],
                     "source_shot": beat["source_shot"],
                 })
                 cursor = next_cursor
-            for beat in fragment_beats:
-                story = prompt_story(beat["source_prompt"])
-                for asset in beat.get("visual_actors", []):
-                    infer_actor_state(scene_state, asset, story, scene)
-                apply_group_pose(scene_state, story, scene)
             fragments.append({
                 "number": fragment_index,
                 "duration": total,
@@ -1590,7 +1477,6 @@ def main() -> int:
                 "station": station,
                 "actors": actors or list(scene.get("cast_assets", [])),
                 "timeline": timeline,
-                "terminal_state": json.loads(json.dumps(scene_state, ensure_ascii=False)),
             })
         scene_people = unique(list(scene.get("cast_assets", [])) + [name for beat in beats for name in beat["actors"]])
         for fragment in fragments:
@@ -1676,6 +1562,8 @@ def main() -> int:
     )
 
     body_text = output_text
+    directions = "\n".join(instruction_prose(line.partition("：")[2]) if line.startswith("镜头")
+                           else without_literal_text(line) for line in body_text.splitlines())
     emitted_durations = [fragment["duration"] for item in compiled_scenes for fragment in item["fragments"]]
     all_timeline_items = [
         timeline
@@ -1684,6 +1572,7 @@ def main() -> int:
         for timeline in fragment["timeline"]
     ]
     station_lines = [line for line in body_text.splitlines() if line.startswith("站位锁定：")]
+    visible_body_text = without_literal_text(body_text)
     expected_character_binding_count = sum(
         len(fragment_binding_people(fragment))
         for item in compiled_scenes for fragment in item["fragments"]
@@ -1712,8 +1601,8 @@ def main() -> int:
         "fragments_removed_by_minimal_packing": len(cards) - fragment_count,
         "source_shots_total": source_shots_total,
         "subtitle_only_shots_removed": subtitle_only_shots_removed,
-        "generic_vfx_boilerplates_removed": generic_vfx_boilerplates_removed,
-        "generic_action_cameras_replaced": generic_action_cameras_replaced,
+        "generic_vfx_boilerplates_removed": 0,
+        "generic_action_cameras_replaced": 0,
         "narrative_source_shots": emitted_source_shots,
         "syntactic_continuation_shots_merged": syntactic_continuation_shots_merged,
         "compact_shots": timeline_count,
@@ -1761,15 +1650,15 @@ def main() -> int:
         "shot_label_count": len(re.findall(r"(?m)^镜头\d+：.+$", body_text)),
         "time_range_line_count": sum(bool(TIME_RANGE.fullmatch(line)) for line in body_text.splitlines()),
         "split_shot_field_count": len(re.findall(r"(?m)^(内容|运镜|镜头光影|镜头衔接)：", body_text)),
-        "post_added_subtitle_directive_count": len(POST_ADDED_SUBTITLE.findall(body_text)),
-        "generic_vfx_boilerplate_count": body_text.count(GENERIC_VFX_BOILERPLATE),
-        "generic_action_camera_template_count": body_text.count(GENERIC_ACTION_CAMERA),
-        "generic_single_action_camera_template_count": body_text.count(GENERIC_SINGLE_ACTION_CAMERA),
-        "generic_handoff_camera_template_count": body_text.count(GENERIC_HANDOFF_CAMERA),
-        "source_event_jargon_count": body_text.count("源事件"),
-        "time_segment_station_jargon_count": body_text.count("逐时间段继承"),
-        "first_appearance_time_segment_jargon_count": body_text.count("首个出场时段"),
-        "unique_action_direction_jargon_count": body_text.count("唯一动作方向"),
+        "post_added_subtitle_directive_count": len(POST_ADDED_SUBTITLE.findall(directions)),
+        "generic_vfx_boilerplate_count": directions.count(GENERIC_VFX_BOILERPLATE),
+        "generic_action_camera_template_count": directions.count(GENERIC_ACTION_CAMERA),
+        "generic_single_action_camera_template_count": directions.count(GENERIC_SINGLE_ACTION_CAMERA),
+        "generic_handoff_camera_template_count": directions.count(GENERIC_HANDOFF_CAMERA),
+        "source_event_jargon_count": directions.count("源事件"),
+        "time_segment_station_jargon_count": directions.count("逐时间段继承"),
+        "first_appearance_time_segment_jargon_count": directions.count("首个出场时段"),
+        "unique_action_direction_jargon_count": directions.count("唯一动作方向"),
         "non_dialogue_incomplete_shot_count": sum(
             item["prompt"].rstrip(" \t\r\n。！？!?；;，,").endswith(NON_DIALOGUE_INCOMPLETE_SUFFIXES)
             for item in all_timeline_items
@@ -1785,7 +1674,7 @@ def main() -> int:
         "open_state_anchor_count": body_text.count("开镜状态锚点："),
         "first_frame_reference_count": body_text.count("首帧参考"),
         "state_handle_mismatch_count": sum(
-            body_text.count(f"{base}@[{base}CH]")
+            visible_body_text.count(f"{base}@[{base}CH]")
             for base, votes in global_votes.items()
             if any(asset != base for asset in votes)
         ),
@@ -1803,9 +1692,12 @@ def main() -> int:
             for record in runtime_records
             for left, right in zip(record["fragment_durations"], record["fragment_durations"][1:])
         ),
-        "station_handoff_mismatch_count": station_handoff_mismatches,
-        "station_duplicate_landmark_count": station_duplicate_landmark_count,
-        "station_entry_without_endpoint_count": station_entry_without_endpoint_count,
+        "station_source": "APPROVED_CARD_TEXT",
+        # These legacy counters only measured the removed station inference path.
+        "station_continuity_review": "UPSTREAM_TEXT_REVIEW",
+        "station_handoff_mismatch_count": None,
+        "station_duplicate_landmark_count": None,
+        "station_entry_without_endpoint_count": None,
         "station_camera_or_framing_count": sum(
             bool(STATION_FRAMING.search(line))
             for line in station_lines
@@ -1835,11 +1727,11 @@ def main() -> int:
         ),
         "old_tail_continuation_count": body_text.count("承接上一片段末段终态："),
         "camera_motion_conflict_count": sum(
-            bool(re.search(r"摄影机[^。]{0,80}固定[^。]{0,80}(?:推进|横移|跟移|环绕)", item["prompt"]))
+            bool(re.search(r"摄影机[^。]{0,80}固定[^。]{0,80}(?:推进|横移|跟移|环绕)", instruction_prose(item["prompt"])))
             for item in all_timeline_items
         ),
-        "relation_single_close_term_count": body_text.count("关系单人近景"),
-        "mixed_english_camera_term_count": len(re.findall(r"clean\s*single|dirty\s*OTS", body_text, re.IGNORECASE)),
+        "relation_single_close_term_count": directions.count("关系单人近景"),
+        "mixed_english_camera_term_count": len(re.findall(r"clean\s*single|dirty\s*OTS", directions, re.IGNORECASE)),
         "semantic_prompt_budget_over_count": sum(
             semantic_prompt_length(item["prompt"]) > prompt_budget_limit(item["end"] - item["start"])
             for item in all_timeline_items
@@ -1885,8 +1777,6 @@ def main() -> int:
         "open_state_anchor_count", "first_frame_reference_count",
         "state_handle_mismatch_count", "system_free_episode_prefix_violations",
         "minimal_fragment_count_mismatches",
-        "station_handoff_mismatch_count",
-        "station_duplicate_landmark_count", "station_entry_without_endpoint_count",
         "station_camera_or_framing_count", "station_dialogue_residue_count",
         "broken_station_character_tag_count", "broken_station_asset_tag_count", "station_generic_exchange_zone_count",
         "station_synthetic_slot_count", "station_reference_dependency_count",

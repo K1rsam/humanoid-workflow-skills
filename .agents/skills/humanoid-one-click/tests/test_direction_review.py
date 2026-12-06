@@ -15,7 +15,8 @@ class TestDirectionReview(unittest.TestCase):
                    storyboard_sha256=handoff.scope_hash(parts, [1]), source_sha256="source")
         finding, = handoff.quality.inspect_dialogue_direction(text)["review_candidates"]
         def check(row):
-            return handoff.checked_reviews([row], parts, row["storyboard_sha256"], "source", direction_text=text)
+            return handoff.checked_reviews([row], parts, row["storyboard_sha256"], "source", direction_text=text,
+                                           schema=handoff.SCENE_SCHEMA)
         with self.assertRaisesRegex(ValueError, "未决镜头"):
             check(row)
         choice = dict(ids=[finding["id"]], witness=finding["id"], excerpt="昨天的借条还在吗",
