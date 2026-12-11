@@ -122,6 +122,21 @@ def check_update(installed: Path) -> dict:
         version = bundle_version(installed)
     except UPDATE_ERRORS as exc:
         version, local_error = "0.0.0", str(exc)
+    # A customized project has local transports and schema checks absent from upstream bundles.
+    header = (installed / SKILLS[0] / "SKILL.md")
+    if not local_error and re.search(r"(?m)^ +distribution: project *$",
+                                     header.read_text(encoding="utf-8-sig").split("---", 2)[1]):
+        result = {"status": "project", "version": version, "skills_root": str(installed),
+                  "local_skills_root": str(installed), "reason": None}
+        try:
+            release = json.loads(fetch(f"{API}/releases/latest"))
+            tag = release["tag_name"]
+            if isinstance(tag, str) and tag.startswith("v") and not release.get("draft") and not release.get("prerelease"):
+                result["upstream_version"] = tag[1:]
+                result["update_available"] = version_key(tag[1:]) > version_key(version)
+        except UPDATE_ERRORS as exc:
+            result["reason"] = str(exc)
+        return result
     cache = installed.parent / CACHE_DIR
     status = "current"
     reason = None

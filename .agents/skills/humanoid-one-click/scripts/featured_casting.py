@@ -92,6 +92,50 @@ def source_cast_labels(quote, aliases):
     return before["labels"] if before else ""
 
 
+def check_all_identity_masters(queue):
+    """At freeze time, require every multi-state single character (not only adult_glamour_female)
+    at the same age/identity to converge via depends_on to one common identity master CH."""
+    singles = {
+        r["reference"]: r for r in queue
+        if isinstance(r, dict) and isinstance(r.get("reference"), str) and r["reference"].endswith("CH")
+        and is_single_character(r["reference"], kind=r.get("asset_kind"), board_layout=r.get("board_layout"))
+    }
+    groups = defaultdict(list)
+    for ref, row in singles.items():
+        if row.get("identity_split_reason"):
+            continue
+        person = row.get("story_character_id") or row.get("identity_id")
+        identity = row.get("identity_id") or person
+        if isinstance(person, str) and person.strip():
+            groups[person.strip(), str(identity).strip()].append(ref)
+
+    for (person, identity), refs in groups.items():
+        if len(refs) < 2:
+            continue
+        bounds = {ref: age_bounds(singles[ref].get("age")) for ref in refs}
+        stages = {ref: str(singles[ref].get("age_stage") or "").strip().lower() for ref in refs}
+
+        def compatible_age(a, b):
+            if bounds[a] and bounds[b]:
+                return bounds[a][0] <= bounds[b][1] and bounds[b][0] <= bounds[a][1]
+            if bounds[a] or bounds[b]:
+                return False
+            return not (stages[a] and stages[b] and stages[a] != stages[b])
+
+        @lru_cache(maxsize=None)
+        def roots(ref):
+            parents = [p for p in (singles[ref].get("depends_on") or []) if p in bounds and compatible_age(ref, p)]
+            return frozenset().union(*(roots(p) for p in parents)) if parents else frozenset([ref])
+
+        for i, ref in enumerate(refs):
+            root = roots(ref)
+            require(
+                len(root) == 1 and all(root == roots(other) for other in refs[:i] if compatible_age(ref, other)),
+                f"{ref} 同一人物身份（{person}/{identity}）同龄的多个状态缺少共同锁脸母版 depends_on；"
+                "请保留唯一根母版并在其余换装状态填 depends_on 指向该母版，防止换装变脸",
+            )
+
+
 def check_body_masters(singles, decisions_by_ref):
     # Scene/prop, a different age and another person's face do not convey this body.
     groups = defaultdict(list)

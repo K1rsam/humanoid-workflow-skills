@@ -122,7 +122,7 @@ def finding(code, first, last=None, *, key="", **details):
                 **details) | {"end_line": (last or first)["line"]}
 
 
-def inspect_dialogue_direction(text: str, *, extended=True) -> dict:
+def inspect_dialogue_direction(text: str, *, extended=True, v240: bool = True) -> dict:
     """Hard errors require correction; grouped editorial leads need a decision from the actual scene."""
     from dialogue_beats import DialogueShot, add_dialogue_beats, timing
 
@@ -209,7 +209,7 @@ def inspect_dialogue_direction(text: str, *, extended=True) -> dict:
                                            shots=[p["location"] for p in positions],
                                            shot_lines=[p["line"] for p in positions], count=len(positions)))
     literal_conflicts = len(errors)
-    beat_metrics = add_dialogue_beats(beat_rows, finding, reviews, errors) if extended else {}
+    beat_metrics = add_dialogue_beats(beat_rows, finding, reviews, errors, v240=v240) if extended else {}
     return {"hard_errors": errors, "review_candidates": reviews, "metrics": {
         **beat_metrics, "shots": len(shots), "direction_only_singles": bare_total, "literal_conflicts": literal_conflicts,
         "review_groups": len(reviews)}}

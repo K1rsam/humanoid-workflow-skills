@@ -19,7 +19,11 @@ from humanoid_prompt_quality import SHOT_LINE, TIMED_SHOT_PAIR, episode_scope
 from source_scene_order import EP, NUM, number, source_heading_rows
 
 
-NUMBERED = re.compile(r"^(?:#{1,6}\s*)?(\d+)\s*[-－—.]\s*(\d+)(?=$|[\s:：、，,｜|]).*$")
+NUMBERED = re.compile(
+    r"^(?:#{1,6}\s*)?(\d+)\s*[-－—.]\s*(\d+[A-Za-z]?)(?!\s*[-－—/.]\d)(?!\s*(?:秒|s\b))"
+    r"(?=$|[\s:：、，,｜|【】\[\]（(《/／]|[日夜晨昏内外]|闪回|回切|转场).*$",
+    re.I,
+)
 LOCAL_SCENE = re.compile(rf"^(?:#{{1,6}}\s*)?(?:场景|场次|SCENE)\s*({NUM})(?:[\s:：、，,｜|].*)?$", re.I)
 META = re.compile(r"^(?:(?:场景|地点|时间|人物|在场人物|出场人物|角色|出场角色|场地|时空|场次信息)\s*[:：]|(?:在场|本场发声)[　 \t:：])")
 TIME_SPACE = re.compile(r"^(?:日|夜|晨|昏|白天|清晨|黄昏|傍晚|凌晨|当晚)\s*[/／·、 \t]\s*(?:内|外|内外)(?:景)?$")

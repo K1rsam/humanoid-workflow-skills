@@ -12,13 +12,14 @@ FIXTURE = re.compile(r"(?:开关|插座|窗帘|门帘|挂钩|壁灯|门把手)(?
 # evidence and an ordinary shopping bag cannot stand in for each other.
 FAMILIES = {
     "坐凳": "板凳 木凳 矮凳 圆凳 待客凳", "椅子": "木椅 靠背椅 餐椅",
-    "饭碗": "饭碗 瓷碗", "茶碗": "茶碗 盖碗", "茶杯": "茶杯 盖杯",
+    "饭碗": "饭碗 瓷碗", "茶碗": "茶碗 盖碗", "茶杯": "茶杯", "盖杯": "盖杯",
     "酒杯": "酒杯", "筷子": "竹筷 木筷 筷子", "水杯": "水杯 喝水杯",
     "铁锅": "铸铁锅 生铁锅 炒菜锅 炒锅 铁锅", "菜刀": "厨刀 菜刀",
     "铅笔": "铅笔", "计算器": "计算器", "茶壶": "茶壶", "水盆": "水盆 脸盆",
     "提灯": "提灯 手提灯", "手机": "手机", "购物袋": "购物袋 购物衣袋 手提购物袋",
     "手帕": "手帕 手绢", "擦布": "擦桌布 擦碗布 抹布", "空箱": "空纸箱 纸板箱",
 }
+HOUSE_OWNER_PREFIX = re.compile(r"^([\u4e00-\u9fff]{1,3}(?:家|宅|府|氏))")
 FAMILY_BY_ENDING = {end: family for family, names in FAMILIES.items() for end in names.split()}
 HOUSEHOLD = re.compile("(" + "|".join(sorted(FAMILY_BY_ENDING, key=len, reverse=True)) + ")(?:常态|状态)?$")
 SCENE_DRESSING = re.compile(r"铁锅|炒锅|水盆|脸盆|板凳|靠背椅|抹布|擦桌布|空纸箱")
@@ -202,7 +203,7 @@ def refers_to_design(reason, item):
     return False
 
 
-def review_asset_plan(queue, config, storyboard, *, cast=None):
+def review_asset_plan(queue, config, storyboard, *, cast=None, v240: bool = True):
     """For freeze/verify, queue_rows already validated direct episodes and transitive requirements."""
     from check_base_image_prompts import age_bounds, is_single_character
 
@@ -226,7 +227,10 @@ def review_asset_plan(queue, config, storyboard, *, cast=None):
         shot_counts["shot_bound_zero"] += not shot_episodes
         if kind == "PR" and (family := HOUSEHOLD.search(ref[:-2])):
             if not DISTINCT_STATE.search(ref[:-2]):
-                household[FAMILY_BY_ENDING[family[1]]].append(ref)
+                fam_key = FAMILY_BY_ENDING[family[1]]
+                if not v240 and fam_key == "盖杯":
+                    fam_key = "茶杯"
+                household[fam_key].append(ref)
         if (kind == "CH" and row.get("sub_type") not in {"group", "extras", "animal"} and
                 is_single_character(ref, kind=row.get("asset_kind"), board_layout=row.get("board_layout"))):
             person = row.get("story_character_id") or row.get("identity_id") or ref
@@ -285,7 +289,17 @@ def review_asset_plan(queue, config, storyboard, *, cast=None):
             alternatives = [physical_scene] if physical_scene in rows else []
         elif family := HOUSEHOLD.search(stem):
             code = "existing_prop"
-            alternatives = [r for r in household[FAMILY_BY_ENDING[family[1]]] if r != ref]
+            fam_key = FAMILY_BY_ENDING[family[1]]
+            if not v240 and fam_key == "盖杯":
+                fam_key = "茶杯"
+            own_house = HOUSE_OWNER_PREFIX.match(stem) if v240 else None
+            alternatives = [
+                r for r in household[fam_key]
+                if r != ref and not (
+                    own_house and (other_house := HOUSE_OWNER_PREFIX.match(r[:-2]))
+                    and own_house[1] != other_house[1]
+                )
+            ]
             if not alternatives and SCENE_DRESSING.search(family[1]) and any(
                     STATIC.search(x) for x in list(uses[ref].values()) + actions[ref]):
                 term = DRESSING_TERM[FAMILY_BY_ENDING[family[1]]]

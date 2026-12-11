@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 from collections import defaultdict
+from graphlib import TopologicalSorter
 import hashlib
 import io
 import json
@@ -66,7 +67,7 @@ def source_locations(lines, scope):
         if m := EP.fullmatch(s):
             ep, scene = number(m[1]), None
         elif m := NUMBERED.fullmatch(s):
-            ep, scene = int(m[1]), int(m[2])
+            ep, scene = int(m[1]), (int(m[2]) if m[2].isdigit() else m[2])
         elif m := LOCAL_SCENE.fullmatch(s):
             scene = number(m[1])
         if ep in scope:
@@ -186,16 +187,21 @@ def storyboard_cards(text):
     cards = {}
     catalogs = {}
     current_scene = None
+    scene_occ = {}
     for raw in lines:
         line = raw.strip()
-        if re.fullmatch(r"\d+-\d+", line):
+        if re.fullmatch(r"\d+-\d+[A-Za-z]?", line):
             current_scene = line
+            scene_occ[current_scene] = scene_occ.get(current_scene, 0) + 1
         elif current_scene and line.startswith("人物："):
-            catalogs[current_scene] = {name.removeprefix("角色-") for name in re.split(r"(?<!\\)、", line.removeprefix("人物："))}
+            catalogs[current_scene, scene_occ[current_scene]] = {
+                name.removeprefix("角色-") for name in re.split(r"(?<!\\)、", line.removeprefix("人物："))
+            }
     for f in fragments:
         ep, scene, segment = f["key"]
+        occ = f.get("occurrence", 1)
         require(scene and ep and scene.split("-")[0] == str(ep), f"缺少明确集场 {f['key']}")
-        k = (scene, segment)
+        k = (scene, segment) if occ == 1 else (scene, segment, occ)
         require(k not in cards, f"重复片段 {k}")
         block = "".join(lines[f["begin"]:f["end"]])
         shots = list(SHOT_LINE.finditer(block))
@@ -203,7 +209,7 @@ def storyboard_cards(text):
         header = block[:shots[0].start()]
         bindings = [(m[1], m[2], m[3]) for line in header.splitlines() if (m := HEADER.fullmatch(line.strip()))
                     and m[1] != "站位参考图"]
-        cards[k] = bindings, [without_literal_text(s[2]) for s in shots], catalogs.get(scene, set())
+        cards[k] = bindings, [without_literal_text(s[2]) for s in shots], catalogs.get((scene, occ), set())
     return cards
 
 
@@ -273,7 +279,70 @@ def check_card(card, rendered, people, evidence, aliases, pattern, source_locati
     return used, solo_members
 
 
-def validate_cast_coverage(ledger, storyboard, queue, source_sha256, *, source_path=None, legacy_docx=False):
+def validate_parent_identities(people, queue, cards, *, strict_parents=False):
+    """Cross-check identities against the cast ledger, including masters absent from the shots."""
+    batch = {r["reference"]: r for r in rows(queue, "生图队列") if isinstance(r.get("reference"), str)}
+    by_id = {r.get("asset_id", ref): ref for ref, r in batch.items()}
+    if strict_parents:
+        require(len(batch) == len(queue), "生图队列存在重复或缺失的资产键")
+        require(len(by_id) == len(batch), "生图队列存在重复的 asset_id，无法定位身份母版")
+    uses = {}
+    for card in rows(cards, "cards"):
+        for use in rows(card.get("cast", []), "card.cast"):
+            uses.setdefault(use["ref"], set()).add(use["id"])
+    declared = defaultdict(set)
+    for person, identity in people.items():
+        for ref in identity["refs"]:
+            declared[ref].add(person)
+    parents = {}
+    for ref, row in batch.items():
+        deps = row.get("depends_on", [])
+        parent_id = row.get("parent_asset_id")
+        if strict_parents:
+            strings(deps, f"{ref} depends_on", empty=True)
+            require(not parent_id or parent_id in by_id, f"{ref} 的 parent_asset_id 缺少对应母版 {parent_id}")
+            missing = set(deps) - batch.keys()
+            require(not missing, f"{ref} 缺少父图任务 {sorted(missing)}")
+        deps = set(deps or [])
+        if parent_id in by_id:
+            deps.add(by_id[parent_id])
+        parents[ref] = deps & batch.keys()
+    needed_as_parent = {p for deps in parents.values() for p in deps}
+    inferred = defaultdict(set)
+    for ref in reversed(tuple(TopologicalSorter(parents).static_order())):
+        if not ref.endswith("CH"):
+            continue
+        row = batch[ref]
+        owners = set(uses.get(ref, ()))
+        named = row.get("story_character_id")
+        registered = declared.get(ref, set())
+        if strict_parents and named and registered and row.get("asset_kind") not in {"group", "extras"}:
+            require(named in registered, f"{ref} 的 story_character_id 与出镜台账冲突 {named} / {sorted(registered)}")
+        if ref not in uses and ref in needed_as_parent:
+            owners = set(registered)
+            if named and not owners:
+                require(named in people, f"母版的故事身份未在 cast_coverage.identities 登记 {ref} / {named}")
+                owners = {named}
+            if not owners and row.get("asset_kind") not in {"animal", "layout", "opening_reference"}:
+                children = inferred.get(ref, set())
+                group_parent = row.get("asset_kind") in {"group", "extras"}
+                if children and group_parent and all(people[i].get("group") or people[i].get("member") for i in children):
+                    owners = children
+                elif len(children) == 1 and not group_parent:
+                    owners = children
+                else:
+                    require(group_parent, f"母版归属不明确；请在 cast_coverage.identities 合并或补登记该父图的唯一身份 {ref}（当前关联子身份：{sorted(children)}）")
+        for parent in parents[ref]:
+            if parent.endswith("CH"):
+                if strict_parents and parent in (row.get("same_age_as"), by_id.get(row.get("parent_asset_id"))):
+                    parent_owner = declared.get(parent) or {batch[parent].get("story_character_id")} - {None, ""}
+                    require(not owners or not parent_owner or owners & parent_owner,
+                            f"{ref} 的身份母版 {parent} 属于其他故事人物")
+                inferred[parent].update(owners)
+
+
+def validate_cast_coverage(ledger, storyboard, queue, source_sha256, *, source_path=None, legacy_docx=False,
+                           check_parent_identities=False, strict_parents=False):
     """Validate the reviewed portable ledger; verify quotes against the actual original at freeze."""
     require(isinstance(ledger, dict) and ledger.get("schema") == SCHEMA, "缺 humanoid-cast/v1 角色证据")
     require(isinstance(source_sha256, str) and re.fullmatch(r"[0-9a-f]{64}", source_sha256)
@@ -281,7 +350,7 @@ def validate_cast_coverage(ledger, storyboard, queue, source_sha256, *, source_p
     people = identity_table(ledger.get("identities"), queue)
     evidence = source_table(ledger.get("sources"), people)
     rendered = storyboard_cards(storyboard)
-    scope = {int(scene.split("-")[0]) for scene, _ in rendered}
+    scope = {int(key[0].split("-")[0]) for key in rendered}
     where = source_checks(Path(source_path), source_sha256, evidence, people, scope,
                           ledger.get("nonperson_labels", []), legacy_docx=legacy_docx) if source_path is not None else None
     aliases = defaultdict(set)
@@ -292,8 +361,10 @@ def validate_cast_coverage(ledger, storyboard, queue, source_sha256, *, source_p
     covered, used, solo = set(), set(), defaultdict(set)
     for card in rows(ledger.get("cards"), "cards"):
         scene, segment = card.get("scene"), card.get("segment")
-        require(isinstance(scene, str) and type(segment) is int and segment > 0, "无效出镜计划集场/片段")
-        k = scene, segment
+        occ = card.get("occurrence", 1)
+        require(isinstance(scene, str) and type(segment) is int and segment > 0
+                and type(occ) is int and occ > 0, "无效出镜计划集场/片段")
+        k = (scene, segment) if occ == 1 else (scene, segment, occ)
         require(k in rendered and k not in covered, f"出镜计划出现未知或重复片段 {k}")
         appeared, solo_members = check_card(card, rendered[k], people, evidence, aliases, pattern, where)
         used.update(appeared)
@@ -304,6 +375,8 @@ def validate_cast_coverage(ledger, storyboard, queue, source_sha256, *, source_p
     missing = {pair for pair, row in evidence.items() if row["kind"] == "visible"} - used
     require(not missing, f"原文可见人物未落到实际镜头 {sorted(missing)[:10]}")
     require(not (multiple := [i for i, keys in solo.items() if len(keys) > 1]), f"跨片反复独立出镜的成员须设计单人 CH {multiple}")
+    if check_parent_identities or strict_parents:
+        validate_parent_identities(people, queue, ledger.get("cards"), strict_parents=strict_parents)
     return {"identities": len(people), "source_appearances": len(evidence), "fragments": len(covered),
             "shots": sum(len(shots) for _, shots, _ in rendered.values())}
 
@@ -316,7 +389,8 @@ def main():
     try:
         ledger, queue = (json.loads(p.read_text(encoding="utf-8-sig")) for p in (args.ledger, args.queue))
         stats = validate_cast_coverage(ledger, args.storyboard.read_text(encoding="utf-8-sig"), queue,
-                                       hashlib.sha256(args.source.read_bytes()).hexdigest(), source_path=args.source)
+                                       hashlib.sha256(args.source.read_bytes()).hexdigest(), source_path=args.source,
+                                       strict_parents=True)
     except (ValueError, OSError, KeyError) as exc:
         parser.exit(1, f"CAST_COVERAGE_FAILED: {exc}\n")
     print(json.dumps(stats, ensure_ascii=False))

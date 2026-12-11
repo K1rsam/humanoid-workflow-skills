@@ -1,3 +1,9 @@
+# V2.10.0（Humanoid V2.4.0）
+
+- **彻底堵死衍生换装图静默退化纯 T2I 变脸漏洞**：`submission_checks.py`、`check_base_image_prompts.py` 与 `validate_records.py` 扩展对全部含 `depends_on` 资产（不限 `adult_glamour_female`，覆盖全部单人换装、多时辰场景与衍生道具）的物理参考图核验，新增 `--normalize-out`（自动镜像双写 `referenced_image_paths` 与 `image`）及 `--verify-receipts` / `--receipts`（直接读取 `run-result.json` 或回执目录硬拦截 `/images/generations` 或空 `references` 的伪 I2I 任务）。
+- **新增同人多状态拓扑预警与横向核脸条**：`check_base_image_prompts.py` 新增同人同龄多无父根状态预警（`SAME_IDENTITY_MULTIPLE_ROOTS_WARNING`，并在冻结端硬拦截）、多跳链式换装漂移提醒（`MULTI_HOP_WARDROBE_CHAIN_WARNING`，推荐星型单跳直连权威母版）及明确人数群像锁人数提醒（`GROUP_EXACT_HEADCOUNT_REMINDER`）；`build_review_sheets.py` 新增 `identity-rows` 子命令输出多状态角色 `[★母版 → 各套换装]` 脸部特写+五视全身同排对照条，明确 `i2i` ≥10 张先跑 2–3 张样图核回执与横排条铁律。
+- **精细化道具复用与外部通道规范**：`asset_plan_review.py` 将带盖 `盖杯` 与敞口 `茶杯` 拆分为独立功能族，并禁止将不同姓氏宅院前缀（如“宋家”与“刘宅”）的专属器物列为互换合并备选；补充 Grsai API 四档实测规范与 `export_delivery.py` 纯母版自动过滤说明。
+
 # V2.9.8（Humanoid V2.3.0）
 
 - 制图接续使用 V9 已签文字与其原有选角、场序凭据；历史包按签发时的合同验读。

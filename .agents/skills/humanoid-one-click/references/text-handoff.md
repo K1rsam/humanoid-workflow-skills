@@ -14,7 +14,7 @@ python -X utf8 $h freeze --source $original --storyboard $lockedMD --batch $batc
 - `--storyboard` 是完整的定稿基础分镜 MD，字节原样冻结。新稿按最终规范在场级清单写类别前缀，片段正文使用无类别前缀的 `@[完整名称CH/SC/PR]`。由队列和实际逐集引用同步生成另外两份 MD。母版仅作图像依赖且未出镜时，索引明确区分其用途。
 - `--cast-coverage` 可指定导演按原稿制作的角色出镜记录，默认读取 `--config` 同目录的 `cast_coverage.json`。用正本、镜号和当前状态逐个核对可见者，兼顾听者、沉默配角、照片或屏内需要辨认的脸。对原稿里只被提及的人、纯画外声、无法辨认的背景人群登记实际用途。验证失败时按定位修正原稿解读、分镜或三库，并重签受影响的独审。冻结后记录随 `state/` 携带，离线接收可重验。
 - `--config` 接导演 `state/project_config.json`。`--choices` 接小型开工选项 JSON，从已确认选项取值，含 `asset_medium`、`aesthetic_direction`、`reference_purpose`（无外部参考亦可填明）、`asset_aspect_ratio`、`episodes`（如 `[1,2,3]` 或 `"1-3"`）、`image_route`、`image_aesthetic_profile`、`reuse_scope` 和用得到的 `reference_assets/image_settings`。均已写入导演配置时可省略 choices。精致年代偶像填 `period_idol`，其他已定审美填 `project`。模型、成片画幅、站位与上限遵从原配置。
-- `--batch` 接实际提交批次 JSON 数组。每项必有 `reference/prompt`。新队列用完整逻辑键数组 `depends_on` 标明身份母版、空间母版等依赖，独立资产填 `[]`。旧队列可配 `--registry state/asset_context.json`，其中 `assets[].reference_tag/asset_id/parent_asset_id` 提供同一映射。脚本会读取配置或批次旁的 `asset_context.json`，按同一个 `reference_tag` 合并年龄、身份与造型决定。若有已审角色 `prompt`，必须与实际送模文字一致。每行可保留 `asset_kind/board_layout/state_reason/bundle_ok/bundle_reason/design_constraints/review_focus` 等制图信息。补齐种子母版后再冻结。成稿与实际画面不符时回导演局修受影响稿件并重锁对应独审。
+- `--batch` 接实际提交批次 JSON 数组。每项必有 `reference/prompt`。新队列用完整逻辑键数组 `depends_on` 标明身份母版、空间母版等依赖，独立资产填 `[]`。旧队列可配 `--registry state/asset_context.json`，其中 `assets[].reference_tag/asset_id/parent_asset_id` 提供同一映射。脚本会读取配置或批次旁的 `asset_context.json`，按同一个 `reference_tag` 合并年龄、身份与造型决定。三类资产的已审 `prompt` 原样保留。发送前只追加当前媒介和技术约束，记录实际正文哈希。每行可保留 `asset_kind/board_layout/state_reason/bundle_ok/bundle_reason/design_constraints/review_focus` 等制图信息。补齐种子母版后再冻结。成稿与实际画面不符时回导演局修受影响稿件并重锁对应独审。
 - 人物每个状态写原文允许的 `age` 或 `age_stage`，包括跨年、童年回忆和未写明年龄的情况。保留 `identity_id` 与 `story_character_id`。同人同龄且经导演核准的换装可沿用母版身份与体态决定；若年龄仅见于母版，须用 `same_age_as` 指向已登记的本人同龄母版。同一剧情人物经过多年可另立脸的身份。只作图像依赖的另一人物不能传递这些字段。
 - 导演给明确选定的角色状态写 `figure_profile=adult_glamour_female` 和 `figure_profile_reason`，实际送模衣装及体态对应当次审美；其余走 `general`。同一个人有多个出镜造型时，每个状态登记 `wardrobe_occasion` 及可在实际提示词中找到的 `wardrobe_signature`。不同场合确需穿同一套，由导演写有剧情依据的 `wardrobe_continuity_reason`；年龄、身份、劳动或落难情境仍优先。
 - 冻结或离线接收指出缺项、冲突或 `issues` 后，执行者按资产键交回导演 03，在该角色状态记录与实际批次里同步局修，重新执行 18、冻结与接收复检。已签包按下文旧包散列更换。只有 `PASS` 的同版批次进入制图；无需为这种已授权返修再次询问用户。
@@ -63,7 +63,7 @@ python -X utf8 $quality $lockedMD --review-details --episodes 6-10
 
 ## 接收与回执
 
-新冻结及重新签发的文字包使用 V9。V8 保留签发时的源场序核验。冻结时脚本直接读取 `--source`，将原稿编号与分镜中实际出现的场头依次核对。原稿未标场号的集只核分镜编号结构，回执的 `source_scene_order.unnumbered_episodes` 列出这些集。转场、回忆切回、同场增加片段或使用多个场景资产，都沿用来源场号。每场可列多个场景键。修改场序时先核正本，再局修分镜、镜号依赖及独审记录。
+新冻结和重新签发使用 V11。在 V10 的身份核对、逐批独审和声画检查上，保留 `originalName`、`sub_type` 和直接依赖，复核同名异人、漏挂和错挂的母版、引用旁路、循环及场道送模冲突。已签发 V4–V10 按原版本验读。实际生成时按[当前出图规则](../../gpt-image25-asset-workflow/references/image-routing.md)核验参考。V8 起保留签发时的源场序核验。冻结时脚本直接读取 `--source`，将原稿编号与分镜中实际出现的场头依次核对。原稿未标场号的集只核分镜编号结构，回执的 `source_scene_order.unnumbered_episodes` 列出这些集。转场、回忆切回、同场增加片段或使用多个场景资产，都沿用来源场号。每场可列多个场景键。修改场序时先核正本，再局修分镜、镜号依赖及独审记录。
 
 跨机接收用原回执 `verify $textPack --expect-sha256 $receiptSha`，脚本用包内冻结的原稿场序复核。V4–V7 按原合同验收并显示 `source_scene_order=NOT_RECORDED_UNDER_V8`。已有正本时可追加 `--original $original` 对任一版本实核，匹配原哈希后比对具体场序。V7 保留重点选角及送模检查。V6 保留当时的选角和送模检查，按原回执接收。V5 沿其签发时的对白、时空和资产候选及签收规则复验，收到原散列可继续制图。V6 的额外观察在回执的 `extended_review` 标为 `VERIFIED_UNDER_V6`，旧版显示 `NOT_RECORDED_UNDER_V6`。成功回执的 `shot_review` 分列本次成稿的候选组数 `candidate_groups`、人工已签保留数 `signed_retained`、未决组数 `open_groups` 和规则直接确认的硬错数 `observed_hard_errors`。这一组数只描述本次成稿与已签记录；不能据此推算全剧创作质量或累计返修数量。既有 V4 包按签发版本复核，回执显示 `shot_review=NOT_RECORDED_UNDER_V5`。正在用旧回执制图的项目可继续；确需改编已签文字时，凭原包散列审核后按当前版签发。
 
@@ -102,4 +102,6 @@ python -X utf8 $h verify $textPack --expect-sha256 $receiptHash
 
 - `age_origin=script` 用角色本人的原作年龄。`casting` 在故事角色已明确成年的基础上记录预审选择的演出年龄或范围，同人换装按该决定在每个 CH 的 `age` 写入确认值。源行没有直接年龄用语时，仅在开工确有明确角色成年设定后可补 `adult_role_confirmation`，如“原剧预审明确林雯这个角色已成年”。认定的是故事角色在本时间线的年龄；不确定就选自然造型。演员年龄、恋爱线及职业不能替角色确认成年。
 - 对进入本次预审、因本人剧情需要保留自然体态的重点女性，登记 `references`、`figure_profile=general` 和具体理由。首集所有可辨认人物照常在导演台账与 CH 提示词设计；明确未成年的自然造型等可省略成年专项名单，在本人的队列保留适龄造型。全范围确无适用人选时，使用 `decisions=[]` 并写 `empty_reason`。导演承担该判断，沿用一次预审和已获授权，无需增加中途用户确认。
-- 预审清单与实际 CH 逐状态对账。已选身份的每个同龄换装沿 `depends_on` 直接或间接追到一张共同的已选身形母版，具备可执行的正侧身形与该场的完整衣装提示词。冻结与接收两端均复核这份清单；直接接收已签 V4、V5、V6 时按原回执验读。
+- 预审清单与实际 CH 逐状态对账。**从 V2.4.0 起，不仅 `adult_glamour_female`，全剧所有同人同龄多状态角色（含 `general` 与男配）均须在 `depends_on` 追到唯一共同的锁脸母版 CH（推荐星型单跳直连母版），且纯母版 `story_character_id` 在 `freeze` 阶段即与 `cast_coverage.identities` 强一致对账**。已选身份的每个同龄换装具备可执行的正侧身形与该场的完整衣装提示词。冻结与接收两端均复核这份清单；直接接收已签 V4–V10 旧包时按原回执离线兼容验读。
+- 需要评估全剧或分季区间的精确总时长、`<5s` 片段、180–250 分钟季终候选集及本季实际所需生图资产数（含传递父图闭包与可延后到下一季的资产数）时，运行：
+  `python -X utf8 $h scope-plan $textPackOrMD --episodes 1-138`

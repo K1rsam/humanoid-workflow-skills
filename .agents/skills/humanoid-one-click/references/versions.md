@@ -1,5 +1,20 @@
 # 版本记录
 
+## 2.5.0 项目版 · 2026-12-11
+
+导演 2.38.0、生图 2.11.0、新签发文字包 V11。沿用项目内三个技能，发布检查只提示可用更新。公开版 462 个文件的 SHA-256 清单见 [V2.5.0 发布页](https://github.com/K1rsam/humanoid-workflow-skills/releases/tag/v2.5.0)。本机含可选原图的版本使用随包提供的独立清单。
+
+本轮参照 `image_audit_and_optimization_report.md`、`3D漫人物`、`3D漫场景道具`、`series-storyboard-director-v3` 和 `storyboard-gemini-polish`。报告中的 9 部剧、565 条退稿和 25 张透明通道样本来自参考工程。按其中的失败案例调整以下环节。
+
+- 人物按官方槽位、场道按即梦执行。已受理任务沿原 ID 恢复，额度用尽后由用户选路。详见[调用与验收](../../gpt-image25-asset-workflow/references/image-routing.md)。
+- 从人物身份、同人原名和年龄核对换装依赖。提交时对照正式文件，执行后以实际图生图回执复核。人物按本项目五视板处理，另选 Q 条时使用独立拼板。
+- 保留导演已审 CH、SC、PR 的具体提示词。2D、3D、仿真人分别按所选媒介制作。场道处理满幅、时段、读字与系统面板设计。实图检查透明残雾、隐藏色和无效通道。
+- 导演沿用原场序和时窗，核对角色别名、单镜能否连续拍到、同镜多件道具和下一镜才揭晓的事实。
+
+## 既有版本
+
+- `2.4.0`（导演 2.37.0、生图 2.10.0、新签发文字包 V10）全会话实战根因升级：① **彻底锁死换装/衍生 `i2i` 真参考链**：`text_handoff.py freeze`（V10）对全员多状态角色（含 `general`/男性）强制共源唯一锁脸母版并前置校验纯母版在 `cast_coverage.json` 的身份登记（消除冻结通过却在 `export_delivery.py` 崩溃及多根无 `depends_on` 变脸隐患，已冻结 V1–V9 旧包保持原签发合同 100% 离线兼容验读）；`submission_checks.py` / `check_base_image_prompts.py` / `validate_records.py` / `export_delivery.py` 新增 `--normalize-out`（双写镜像 `referenced_image_paths` 与 `image`）及 `--verify-receipts` / `--receipts` 执行回执硬校验（拦截 `depends_on` 衍生图误落 `/images/generations` 纯 T2I），提醒星型单跳依赖与明确人数群像锁人数；`build_review_sheets.py` 新增 `identity-rows` 同人母版→各套换装脸+全身横排核验条，规定 `i2i` ≥10 张先跑 2–3 张样图验回执与横排条；② **预审主动分季与 `<5s` 碎片统计**：超 210 分钟（>160 集）开工预审主动推荐 180–240 分钟自然季终集，`humanoid_prompt_quality.py` 与新增 `text_handoff.py scope-plan` 直接输出精确总时长、`<5s` 片段定位、180–250 分钟分季集数窗口与按集资产切片；③ **分镜引擎解死锁与精细门禁**：解除正本合法复用场号（如 `51-7 → 51-2 → 51-7`）在 `validate.py` / `apply_layout_bindings` / `cast_coverage` / `export_delivery` 的场号重复死锁；`dialogue_beats.py` 新增同镜多轮换人开口与串行先后动作的 `effective_speech_window` 挤占复核；扩展动作/视线/停顿型自然 `DELIVERY_CUE`，新增无台词幽灵开口、纯画外声误绑在画 `@[...CH]`、晨暮时段光词冲突、具体同期声低覆盖预警与转场起句单调统计；`asset_plan_review.py` 拆分 `盖杯` 与敞口 `茶杯` 并保护异姓宅院专属器物；补充 9:16 竖屏正典样例、严禁一次性槽位拼装脚本与大文件 `read_file` 防爆上下文红线、Grsai API 四档实测规范、即梦 `--chunk-size 20` 与报价/实扣区分及 `export_delivery` 纯母版过滤明细。
+
 - `2.3.0`（导演 2.36.0、生图 2.9.8）新文字包 V9 从实际正本与镜文签收独审。导演按观众何时看见、听见和人物何时改变行动来写，整编核对相机、声画先后与道具续用。支持按批提取正本，正式卡锁定后仅作格式投影。
 
 - `2.2.9`（导演 2.35.8、生图 2.9.7）逐集核对正本场头的编号、次数和出现顺序。同一原场可以分片绑定不同场景图，保留场内片段连续编号。新文字包在导出、冻结和交付核对原场序列。

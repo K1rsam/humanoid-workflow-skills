@@ -132,15 +132,58 @@ class HostImageRouteTests(unittest.TestCase):
         self.receipt.write_text(json.dumps(self.confirm), encoding="utf-8")
 
     def archive(self):
-        p = subprocess.run([sys.executable, "-B", "-X", "utf8", str(SCRIPT),"archive-one",
-                            "--project",str(self.project),"--host-root",str(self.host),
-                            "--thread",self.thread,"--task",self.task,"--receipt",str(self.receipt),
-                            "--source",str(self.file),"--sha256",self.digest],
+        p = subprocess.run([sys.executable, "-B", "-X", "utf8", str(SCRIPT), *self.archive_args()],
                            encoding="utf-8", capture_output=True)
         self.assertEqual(p.returncode,0,p.stderr)
         return json.loads(p.stdout)
 
+    def archive_args(self):
+        return [
+            "archive-one", "--project", str(self.project), "--host-root", str(self.host),
+            "--thread", self.thread, "--task", self.task, "--receipt", str(self.receipt),
+            "--source", str(self.file), "--sha256", self.digest,
+        ]
+
+    def supports_file_symlinks(self):
+        # A Windows directory junction can work even when file symlinks need a privilege.
+        probe = self.base / "file-symlink-probe"
+        try:
+            probe.symlink_to(self.other_project)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) == 1314:
+                return False
+            raise
+        probe.unlink()
+        return True
+
+    def require_file_symlinks(self):
+        if not self.supports_file_symlinks():
+            self.skipTest("Windows denied the file symlink probe (WinError 1314)")
+
+    def test_archive_without_symlink_privilege_keeps_original_without_copy(self):
+        self.setup_output()
+        original = self.file.stat()
+        if self.supports_file_symlinks():
+            # Exercise the same CLI error path on development hosts with symlink privileges.
+            import ctypes
+            with patch.object(sys, "argv", [str(SCRIPT), *self.archive_args()]), \
+                    patch.object(os, "symlink", side_effect=ctypes.WinError(1314)), \
+                    patch("builtins.print") as output:
+                route.main()
+            output.assert_called_once()
+            result = json.loads(output.call_args.args[0])
+        else:
+            result = self.archive()
+        self.assertEqual(result["status"], "LOCAL_FALLBACK", result)
+        self.assertIn("1314", result["reason"])
+        self.assertFalse(self.file.is_symlink())
+        self.assertTrue(os.path.samestat(original, self.file.stat()))
+        self.assertEqual(self.file.read_bytes(), route.png_probe())
+        self.assertEqual(list(self.source.iterdir()), [self.file])
+        self.assertEqual(list(self.canonical.parent.glob("*")), [])
+
     def test_archive_preserves_old_name_and_replacement_independence(self):
+        self.require_file_symlinks()
         self.setup_output()
         neighbor = self.source / "another.bin"
         neighbor.write_bytes(b"keep")
@@ -197,6 +240,7 @@ class HostImageRouteTests(unittest.TestCase):
 
 
     def test_stage_failure_returns_pinned_copy_and_retry_reuses(self):
+        self.require_file_symlinks()
         self.setup_output()
         a = SimpleNamespace(project=self.project, thread=self.thread, task=self.task,
                             source=self.file, sha256=self.digest, receipt=self.receipt, host_root=self.host)
@@ -231,6 +275,7 @@ class HostImageRouteTests(unittest.TestCase):
         self.assertFalse(list((self.project/"宿主原图"/"sha256").glob("*.png")))
 
     def test_other_source_link_protected(self):
+        self.require_file_symlinks()
         self.setup_output()
         self.file.unlink()
         unique=self.other_thread/"unique"
@@ -241,6 +286,7 @@ class HostImageRouteTests(unittest.TestCase):
 
 
     def test_rename_all_utf16_alignments_with_poison_after_declared_buffer(self):
+        self.require_file_symlinks()
         import ctypes
         from ctypes import wintypes as w
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -287,6 +333,7 @@ class HostImageRouteTests(unittest.TestCase):
                 old.unlink()
 
     def test_rename_rejects_false_win32_success(self):
+        self.require_file_symlinks()
         import ctypes
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)
         old = self.project / "原图.png"

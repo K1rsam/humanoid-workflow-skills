@@ -24,7 +24,7 @@ from source_asset_bindings import validate_action_bindings
 from source_scene_order import build_source_scene_order, check_source_scene_order
 from shot_timing import project_segment_cap
 from batch_review_evidence import AwaitingIndependentReview, attach_cut_evidence
-from featured_casting import validate_featured_casting
+from featured_casting import check_all_identity_masters, validate_featured_casting
 from legacy_v5 import asset_plan_review as v5_asset_plan
 from legacy_v5.shot_evidence import inspect_shot_evidence as inspect_v5_shots
 
@@ -36,8 +36,12 @@ SHOT_SCHEMA = "humanoid-text-handoff/v5"
 EXTENDED_SCHEMA = "humanoid-text-handoff/v6"
 FEATURED_SCHEMA = "humanoid-text-handoff/v7"
 SCENE_SCHEMA = "humanoid-text-handoff/v8"
-SCHEMA = "humanoid-text-handoff/v9"
-SCENE_SCHEMAS = (SCENE_SCHEMA, SCHEMA)
+CUT_REVIEW_SCHEMA = "humanoid-text-handoff/v9"
+IDENTITY_SCHEMA = "humanoid-text-handoff/v10"
+SCHEMA = "humanoid-text-handoff/v11"
+IDENTITY_SCHEMAS = (IDENTITY_SCHEMA, SCHEMA)
+CUT_REVIEW_SCHEMAS = (CUT_REVIEW_SCHEMA, *IDENTITY_SCHEMAS)
+SCENE_SCHEMAS = (SCENE_SCHEMA, *CUT_REVIEW_SCHEMAS)
 FEATURED_SCHEMAS = (FEATURED_SCHEMA, *SCENE_SCHEMAS)
 EXTENDED_SCHEMAS = (EXTENDED_SCHEMA, *FEATURED_SCHEMAS)
 SHOT_SCHEMAS = (SHOT_SCHEMA, *EXTENDED_SCHEMAS)
@@ -57,7 +61,7 @@ PRODUCTION_OPTIONS = (
     "director_container_ceiling_seconds", "episodes", "dialogue_cps", "dialogue_cps_range", "featured_casting",
 )
 QUEUE_FIELDS = ("state_reason", "bundle_ok", "bundle_reason", "asset_kind", "board_layout", "age_stage", "story_character_id",
-                "sub_type", "identity_id", "role_tier", "reference_assets", "design_constraints", "review_focus")
+                "sub_type", "identity_id", "originalName", "role_tier", "reference_assets", "design_constraints", "review_focus")
 
 
 def require(condition, message):
@@ -165,7 +169,9 @@ def checked_reviews(records, parts, md_hash, src_hash, cast=None, *, direction_t
     direction = None
     if direction_text is not None:
         if schema in EXTENDED_SCHEMAS:
-            reports = inspections if inspections is not None else quality.inspect_review_sources(direction_text)
+            reports = inspections if inspections is not None else quality.inspect_review_sources(
+                direction_text, v240=(schema in IDENTITY_SCHEMAS)
+            )
             direction = index_direction_reports(direction_text, reports.values())
         else:
             def original_dialogue(text):
@@ -176,7 +182,7 @@ def checked_reviews(records, parts, md_hash, src_hash, cast=None, *, direction_t
     covered = set()
     clean = []
     for row in records:
-        if schema == SCHEMA and row.get("status") in ("SELF_REVIEW", "CANDIDATE"):
+        if schema in CUT_REVIEW_SCHEMAS and row.get("status") in ("SELF_REVIEW", "CANDIDATE"):
             raise AwaitingIndependentReview("工作稿仅完成自检，保留为候选并交独立人员接审")
         require(row.get("status") == "PASS" and row.get("findings") == [], "独审尚有未解决问题")
         scope = episodes(row["episodes"])
@@ -197,7 +203,7 @@ def checked_reviews(records, parts, md_hash, src_hash, cast=None, *, direction_t
                 signed["direction_review"] = choices
         clean.append(signed)
     require(covered == parts.keys(), f"缺少独审集数 {sorted(parts.keys()-covered)}")
-    if schema == SCHEMA:
+    if schema in CUT_REVIEW_SCHEMAS:
         attach_cut_evidence(records, clean, direction_text, src_hash, original=original, issuing=issuing)
     return clean
 
@@ -280,6 +286,16 @@ def queue_rows(batch, registry, uses, *, cast=None, resolve_design=True):
         prompt = row["prompt"]
         require(isinstance(prompt,str) and prompt.strip(), f"提示词为空 {ref}")
         data = {**meta, **row}
+        for field in ("originalName", "parent_asset_id", "sub_type"):
+            if meta.get(field):
+                require(not row.get(field) or row[field] == meta[field], f"{ref} 的 {field} 与登记冲突")
+                data[field] = meta[field]
+        if meta.get("depends_on"):
+            require(isinstance(data.get("depends_on"), list)
+                    and all(parent in data["depends_on"] for parent in meta["depends_on"]),
+                    f"{ref} 的队列漏掉了登记的父依赖")
+        require(not any(item.get("textOnlyFromParentReason") for item in (meta, row)),
+                f"PARENT_REFERENCE_BYPASS_FORBIDDEN: {ref} 不能以文字替换已登记的母图")
         legacy_independent = meta.get("asset_kind") == "prop" and meta.get("mode") == "t2i"
         require("depends_on" in data or "parent_asset_id" in data or legacy_independent,
                 f"{ref} 缺少依赖记录，独立母版填 depends_on: []")
@@ -346,7 +362,7 @@ def describe(queue):
     return assets, "\n".join(prompts_md).encode(), "\n".join(index).encode()
 
 
-def check_prompt_batch(queue, config, *, current_casting=True):
+def check_prompt_batch(queue, config, *, current_casting=True, check_dependencies=True):
     for row in queue:
         ref = row["reference"]
         if not ref.endswith("CH") or not prompts.is_single_character(
@@ -354,10 +370,24 @@ def check_prompt_batch(queue, config, *, current_casting=True):
             continue
         require(row.get("age") not in (None, "") or row.get("age_stage"),
                 f"{ref} 缺当前状态的年龄或年龄阶段。查导演登记；原稿未明确可显式登记 age_stage=unknown。")
-    report = prompts.check_batch(queue, aesthetic_profile=config["image_aesthetic_profile"], current_casting=current_casting)
+    report = prompts.check_batch(queue, aesthetic_profile=config["image_aesthetic_profile"],
+                                 current_casting=current_casting, check_dependencies=check_dependencies)
     if report["status"] != "PASS":
         raise ValueError("生图提示词待定向返修，按行更新导演登记与送模稿后复检：" +
                          json.dumps(report["issues"], ensure_ascii=False))
+    if check_dependencies and config.get("asset_medium"):
+        from image_craft import compile_prompt, is_panel
+        settings = config.get("image_settings") or {}
+        require(isinstance(settings, dict), "image_settings 须为项目设置对象")
+        purpose = settings.get("panel_transparency_purpose", "")
+        require(isinstance(purpose, str), "面板透明用途须写成实际用途说明")
+        for row in queue:
+            if row["reference"].endswith(("SC", "PR")):
+                try:
+                    compile_prompt(row, medium=config["asset_medium"],
+                                   transparent=bool(purpose.strip()) and is_panel(row))
+                except ValueError as exc:
+                    raise ValueError(f"{row['reference']} 送模预检失败：{exc}") from exc
     return report
 
 
@@ -414,7 +444,7 @@ def check_files(folder, expected_hash=None, *, allow_legacy=False, original=None
     if info["schema"] in SCENE_SCHEMAS or original is not None:
         scope = episodes(config["episodes"])
         if original is not None:
-            witness = build_source_scene_order(original, src["sha256"], scope, legacy_docx=info["schema"] != SCHEMA)
+            witness = build_source_scene_order(original, src["sha256"], scope, legacy_docx=info["schema"] not in CUT_REVIEW_SCHEMAS)
             if info["schema"] in SCENE_SCHEMAS:
                 require(witness == info.get("source_scene_order"), "原剧本的场序证据与冻结记录不符")
         else:
@@ -430,7 +460,11 @@ def check_files(folder, expected_hash=None, *, allow_legacy=False, original=None
     require(allow_legacy or not needs_design, "旧 V2 文字包缺少角色年龄、造型选择与场合交接证据；从原导演登记补全，以原包回执重新冻结再制图。")
     checked_queue=queue_rows(queue,None,collect_usage(parts),cast=cast,resolve_design=not (previous or legacy))
     if not legacy:
-        validate_cast_coverage(cast, storyboard, checked_queue, src["sha256"])
+        validate_cast_coverage(cast, storyboard, checked_queue, src["sha256"],
+                               check_parent_identities=info["schema"] in IDENTITY_SCHEMAS,
+                               strict_parents=info["schema"] == SCHEMA)
+        if info["schema"] in IDENTITY_SCHEMAS:
+            check_all_identity_masters(checked_queue)
         if info["schema"] in ACTION_SCHEMAS:
             validate_action_bindings(cast, storyboard, checked_queue)
     if info["schema"] in FEATURED_SCHEMAS:
@@ -441,7 +475,8 @@ def check_files(folder, expected_hash=None, *, allow_legacy=False, original=None
     require((PLAN in files)==(config["layout_workflow"]=="MD_FIRST_DEMAND_BASED"), "站位计划与开工设置不符")
     if PLAN in files:
         plan=load(folder/PLAN)
-        check_plan(plan,(folder/MD).read_bytes(),folder,collect_usage(parts))
+        check_plan(plan,(folder/MD).read_bytes(),folder,collect_usage(parts),
+                   allow_repeated_scenes=(info["schema"] in SCENE_SCHEMAS or original is not None))
     reviews = checked_reviews(info["reviews"], parts, files[MD], src["sha256"], cast,
                     direction_text=storyboard if info["schema"] in ACTION_SCHEMAS else None,
                     schema=info["schema"], original=original)
@@ -456,20 +491,25 @@ def check_files(folder, expected_hash=None, *, allow_legacy=False, original=None
     if info["schema"] in ACTION_SCHEMAS:
         checks["source_asset_bindings"] = "PASS"
     if not (legacy or needs_design):
-        check_prompt_batch(checked_queue, config, current_casting=info["schema"] in FEATURED_SCHEMAS)
+        check_prompt_batch(checked_queue, config, current_casting=info["schema"] in FEATURED_SCHEMAS,
+                           check_dependencies=info["schema"] == SCHEMA)
     if info["schema"] in SHOT_SCHEMAS:
         checks["asset_plan_review"] = "PASS"
         require(isinstance(info.get("asset_plan_review"), list), "缺资产预审记录")
-        reviewer = v5_asset_plan if info["schema"] == SHOT_SCHEMA else prompts
-        asset_plan = reviewer.review_asset_plan(checked_queue, config, storyboard, cast=cast)
-        reviewer.validate_asset_plan_review(asset_plan, info["asset_plan_review"])
+        if info["schema"] == SHOT_SCHEMA:
+            asset_plan = v5_asset_plan.review_asset_plan(checked_queue, config, storyboard, cast=cast)
+            v5_asset_plan.validate_asset_plan_review(asset_plan, info["asset_plan_review"])
+        else:
+            asset_plan = prompts.review_asset_plan(checked_queue, config, storyboard, cast=cast,
+                                                   v240=(info["schema"] in IDENTITY_SCHEMAS))
+            prompts.validate_asset_plan_review(asset_plan, info["asset_plan_review"])
     require(info["checks"] == checks,
             "文字验收未完成")
     state = "LEGACY_CAST_UNVERIFIED" if legacy else "LEGACY_DESIGN_UNVERIFIED" if needs_design else "TEXT_READY"
     receipt = {"schema":info["schema"],"state":state,"image_status":"PENDING","sha256":digest(raw),
             "episodes":len(parts),"base_assets":len(queue),"batch":QUEUE,"config":CONFIG,
             "source_scene_order":scene_review}
-    if info["schema"] == SCHEMA:
+    if info["schema"] in CUT_REVIEW_SCHEMAS:
         receipt["batch_cut_review"] = {"verified_batches": len(reviews), "roles": "DECLARED_SEPARATE",
                                        "source": "VERIFIED_FROM_ORIGINAL" if original is not None else "CHECKED_AT_FREEZE"}
     if info["schema"] == DESIGN_SCHEMA:
@@ -491,13 +531,13 @@ def check_files(folder, expected_hash=None, *, allow_legacy=False, original=None
     return receipt
 
 
-def check_plan(plan, body, base, uses):
+def check_plan(plan, body, base, uses, *, allow_repeated_scenes=False):
     for asset in plan["layouts"]:
         require(asset.get("status")=="PENDING" and isinstance(asset.get("prompt"),str) and asset["prompt"].strip()
                 and isinstance(asset.get("depends_on"),list) and asset["depends_on"],"每张站位图需待图状态、线稿提示词和实际基础依赖")
         require(not ({"path","sha256","visual_review"} & asset.keys()), "请提供仅文字的站位图计划")
     portable(plan)
-    layout.render(body,plan,base,"pending")
+    layout.render(body,plan,base,"pending",allow_repeated_scenes=allow_repeated_scenes)
     by_layout={a["layout_id"]:a for a in plan["layouts"]}
     for segment in plan["segments"]:
         if segment["layout_id"]:
@@ -539,7 +579,7 @@ def build(args, folder):
     inspections = quality.inspect_review_sources(text)
     reviews=checked_reviews([load(p) for p in args.review],parts,digest(body),source_hash,cast,
                             direction_text=text, inspections=inspections, original=args.source, issuing=True)
-    layout.validate_source(text)
+    layout.validate_source(text, allow_repeated_scenes=True)
     lines,fragments=layout.source_fragments(text)
     for seg in fragments:
         block = "".join(lines[seg["begin"]:seg["end"]])
@@ -553,12 +593,14 @@ def build(args, folder):
     if args.layout_plan:
         require(config["layout_workflow"]=="MD_FIRST_DEMAND_BASED","文字锚点模式禁止接入站位图")
         plan=load(args.layout_plan)
-        check_plan(plan,body,args.layout_plan.parent,uses)
+        check_plan(plan,body,args.layout_plan.parent,uses,allow_repeated_scenes=True)
         payload[PLAN]=packed(plan)
     else:
         require(config["layout_workflow"]=="TEXT_ANCHOR", "已启用站位图，须提供导演完成的按需计划（可为零张）")
     queue = working_queue(args, parts, cast)
-    validate_cast_coverage(cast, text, queue, source_hash, source_path=args.source)
+    validate_cast_coverage(cast, text, queue, source_hash, source_path=args.source, check_parent_identities=True,
+                           strict_parents=True)
+    check_all_identity_masters(queue)
     validate_action_bindings(cast, text, queue, source_path=args.source, source_sha256=source_hash)
     payload[CAST] = packed(cast)
     check_external_refs(config, queue)
@@ -666,6 +708,64 @@ def freeze(args):
         return result
 
 
+def scope_plan(args) -> dict:
+    """Compute runtime, <5s fragments, 180-250m season cutoff candidates, and exact asset slice for an episode range."""
+    target = args.target.resolve()
+    batch_path = args.batch
+    if target.is_dir():
+        md_path = target / MD
+        if batch_path is None and (target / QUEUE).is_file():
+            batch_path = target / QUEUE
+    else:
+        md_path = target
+        if batch_path is None and (target.parent / QUEUE).is_file():
+            batch_path = target.parent / QUEUE
+    text = md_path.read_text(encoding="utf-8-sig")
+    parts = episode_parts(text)
+    all_eps = sorted(parts)
+    selected_eps = episodes(args.episodes) if args.episodes else all_eps
+    require(set(selected_eps) <= set(all_eps), f"所选集数超出分镜现有范围 ({all_eps[0]}..{all_eps[-1]})")
+    full_stats = quality.collect_runtime_and_season_stats(text)
+    selected_text = "**【标准化剧本】**\n\n" + "\n".join(parts[n] for n in selected_eps)
+    sel_stats = quality.collect_runtime_and_season_stats(selected_text)
+    report = {
+        "storyboard": str(md_path),
+        "full_episodes_count": len(all_eps),
+        "full_duration_seconds": full_stats["total_duration_seconds"],
+        "full_duration_minutes": full_stats["total_duration_minutes"],
+        "selected_episodes_count": len(selected_eps),
+        "selected_episodes_range": f"{selected_eps[0]}-{selected_eps[-1]}" if selected_eps == list(range(selected_eps[0], selected_eps[-1] + 1)) else selected_eps,
+        "selected_duration_seconds": sel_stats["total_duration_seconds"],
+        "selected_duration_minutes": sel_stats["total_duration_minutes"],
+        "under_5s_fragments_count": sel_stats["under_5s_fragments_count"],
+        "under_5s_fragments": sel_stats["under_5s_fragments"],
+        "season_cutoff_window_180_250m": full_stats["season_cutoff_window_180_250m"],
+    }
+    if batch_path and batch_path.is_file():
+        queue = load(batch_path)
+        by_ref = {r["reference"]: r for r in queue if isinstance(r, dict) and isinstance(r.get("reference"), str)}
+        uses = collect_usage({ep: parts[ep] for ep in selected_eps})
+        direct_refs = set(uses.keys()) & set(by_ref.keys())
+        needed_refs = set(direct_refs)
+        stack = list(direct_refs)
+        while stack:
+            cur = stack.pop()
+            for dep in (by_ref.get(cur, {}).get("depends_on") or []):
+                if dep in by_ref and dep not in needed_refs:
+                    needed_refs.add(dep)
+                    stack.append(dep)
+        by_kind = {k: sum(1 for r in needed_refs if r.endswith(k)) for k in ("CH", "SC", "PR")}
+        report["asset_slice"] = {
+            "full_queue_assets": len(by_ref),
+            "needed_for_selected_scope": len(needed_refs),
+            "direct_md_referenced_in_scope": len(direct_refs),
+            "parent_only_masters_in_scope": len(needed_refs - direct_refs),
+            "deferred_to_future_season": len(by_ref) - len(needed_refs),
+            "needed_by_kind": by_kind,
+        }
+    return report
+
+
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     modes=parser.add_subparsers(dest="mode", required=True)
@@ -689,6 +789,10 @@ def main(argv=None):
     scope.add_argument("storyboard",type=Path)
     scope.add_argument("episodes",help="如 6-10")
     scope.add_argument("--cast-coverage", type=Path, help="为同一批集数签人物出镜记录摘要")
+    splan = modes.add_parser("scope-plan", help="统计全剧/指定集数的精确时长、<5s片段、180-250分钟分季窗口及对应生图资产切片")
+    splan.add_argument("target", type=Path, help="已冻结文字包目录或分镜.md")
+    splan.add_argument("--episodes", help="可选：评估分季截断后的集数区间，如 1-138")
+    splan.add_argument("--batch", type=Path, help="可选：指定 base_image_prompt_batch.json 以统计本季所需资产与可延后资产数")
     args=parser.parse_args(argv)
     try:
         if args.mode=="scope-hash":
@@ -696,6 +800,8 @@ def main(argv=None):
             result={"episodes":eps,"storyboard_sha256":scope_hash(episode_parts(args.storyboard.read_text(encoding="utf-8-sig")),eps)}
             if args.cast_coverage:
                 result["cast_sha256"] = cast_scope_hash(load(args.cast_coverage), eps)
+        elif args.mode=="scope-plan":
+            result = scope_plan(args)
         elif args.mode=="asset-plan":
             result = preview_asset_plan(args)
         elif args.mode=="freeze":

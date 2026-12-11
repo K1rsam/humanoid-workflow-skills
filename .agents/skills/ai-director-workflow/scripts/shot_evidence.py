@@ -37,6 +37,17 @@ SET_LANDMARKS = (
 )
 DAYLIGHT = re.compile(r"(?:正午|午后|清晨|晨间|白天)(?:的)?(?:阳光|日光|晨光|太阳|朝阳)")
 NIGHTLIGHT = re.compile(r"(?:深夜|午夜|子夜|夜里)(?:的)?(?:月光|月色|夜色|星光)|星光满天")
+MORNING_TOD = re.compile(r"^(?:早晨|清晨|晨|早)(?!晚)")
+DUSK_TOD_HEAD = re.compile(r"傍晚|黄昏|日落|薄暮")
+DUSKLIGHT = re.compile(r"(?:傍晚|黄昏)?(?:的)?(?:斜阳|夕阳|夕照|落日|晚霞|暮色|余晖)")
+MORNINGLIGHT = re.compile(r"(?:清晨|晨间|破晓)?(?:的)?(?:晨光|朝阳|晨曦|朝霞)")
+OFFSCREEN_UNSEEN_CH = re.compile(
+    r"(?:(?:只听(?:见)?|听见|听到)(?:门外|屋外|窗外|帘外|墙外|楼下|走廊外|画外)"
+    r"|(?:门外|屋外|窗外|帘外|墙外|楼下|走廊外)(?:传来|响起)"
+    r"|(?:电话那头|听筒里|对讲机里|广播里|画外)(?:传来|响起)?)"
+    r"[^，。；：“”\n]{0,12}?@\[([^\]]+CH)\]"
+)
+VISIBLE_THROUGH = re.compile(r"透过|隔窗(?:看见|望见|拍到)|门缝里(?:看见|露出)|屏幕(?:里|上|显示)|切(?:至|到)(?:门外|屋外|窗外)")
 DAY = re.compile(r"^(?:日|昼|早晨|清晨|上午|正午|中午|午后|下午|白天)")
 NIGHT = re.compile(r"夜|凌晨|子夜")
 IMAGE_INSERT = re.compile(r"闪回|回切|插叙|回忆画面|记忆画面|切至|切入|切到")
@@ -161,7 +172,7 @@ def cards_in(text):
     return cards
 
 
-def scene_risk(card, raw, view, names, other_sets, next_scene=()):
+def scene_risk(card, raw, view, names, other_sets, next_scene=(), *, v240: bool = True):
     """Two independent signs for a foreign set. Keep uncertain geography for human review."""
     on_camera = re.findall(r"@\[([^\]]+)SC\]", QUOTES.sub("", raw))
     if card.sets and any(s not in card.sets.values() for s in on_camera):
@@ -192,8 +203,18 @@ def scene_risk(card, raw, view, names, other_sets, next_scene=()):
             return elapsed[0], "镜中发生大幅时间跳跃，核对可见的省略、转场或下一镜的时点。"
     if (dispersed := DISPERSED.search(view)) and ABSTRACT_GROUP.search(view):
         return dispersed[0], "一个机位概括多人各自去向及内心，核对当场可见的动作和留在现场的人。"
+    if v240 and (unseen := OFFSCREEN_UNSEEN_CH.search(QUOTES.sub("", raw))):
+        clause_start = max(raw.rfind(sep, 0, unseen.start()) for sep in "。；！？") + 1
+        clause_end = next((i for i in (raw.find(sep, unseen.end()) for sep in "。；！？") if i >= 0), len(raw))
+        clause_raw = raw[clause_start:clause_end]
+        if not VISIBLE_THROUGH.search(clause_raw):
+            return unseen[1], "纯画外/门外/听筒声源不应绑定在画人物 @[...CH]，仅在实际入画时绑定。"
     if NIGHT.search(card.tod):
         light = DAYLIGHT.search(view)
+    elif v240 and MORNING_TOD.search(card.tod):
+        light = NIGHTLIGHT.search(view) or DUSKLIGHT.search(view)
+    elif v240 and DUSK_TOD_HEAD.search(card.tod):
+        light = MORNINGLIGHT.search(view)
     elif DAY.search(card.tod):
         light = NIGHTLIGHT.search(view)
     else:
@@ -318,7 +339,7 @@ def door_positions(view, actors):
     return positions
 
 
-def inspect_shot_evidence(text: str) -> dict:
+def inspect_shot_evidence(text: str, *, v240: bool = True) -> dict:
     cards = cards_in(text)
     people = {a for c in cards for a in c.actors}
     sites = {s for c in cards for s in c.sets if len(s) >= 2}
@@ -342,7 +363,7 @@ def inspect_shot_evidence(text: str) -> dict:
             view = visible(raw)
             issues = []
             if risk := scene_risk(card, raw, view, names, other_sets,
-                                  next_scene if shot_index + 1 == len(card.shots) else ()):
+                                  next_scene if shot_index + 1 == len(card.shots) else (), v240=v240):
                 issues.append(("visual_space", *risk))
             positions = door_positions(view, card.actors)
             flips = [a for a in positions if a in sides and positions[a][0] != sides[a][0]]

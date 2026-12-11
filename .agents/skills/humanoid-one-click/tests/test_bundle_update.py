@@ -28,6 +28,16 @@ class BundleUpdateTests(unittest.TestCase):
             result = updater.check_update(self.installed)
         self.assertEqual((result["version"], result["status"]), ("2.0.0", "fallback"))
 
+    def test_project_revision_reports_new_release_without_switching_executors(self):
+        entry = self.installed / updater.SKILLS[0] / "SKILL.md"
+        entry.write_text(entry.read_text(encoding="utf8").replace("metadata:", "metadata:\n  distribution: project"),
+                         encoding="utf8")
+        with patch.object(updater, "fetch", return_value=b'{"tag_name":"v7.0.0"}') as fetch:
+            result = updater.check_update(self.installed)
+        self.assertEqual(result["skills_root"], str(self.installed))
+        self.assertTrue(result["update_available"])
+        fetch.assert_called_once()
+
     def test_offline_mixed_bundle_requires_a_complete_set(self):
         (self.installed / updater.SKILLS[-1] / "SKILL.md").unlink()
         with patch.object(updater, "fetch", side_effect=OSError("offline")):

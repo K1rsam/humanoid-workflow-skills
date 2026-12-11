@@ -30,6 +30,16 @@ def hints(*scenes):
 
 
 class PropContinuityTests(unittest.TestCase):
+    def test_one_characters_photo_does_not_cover_the_others_in_the_same_shot(self):
+        catalog = ["阿禾旧照片PR", "阿青新照片PR"]
+        known = "阿禾@[阿禾棉袄CH]拿起照片@[阿禾旧照片PR]。"
+        other = "阿青@[阿青草帽CH]举起照片。"
+        for take in (known + other, other + known):
+            row, = hints(scene(1, catalog, [take]))
+            self.assertEqual(row["reference"], "阿青新照片PR")
+        self.assertEqual(hints(scene(1, catalog, [known + other.replace("照片。", "照片@[阿青新照片PR]。")])), [])
+        self.assertEqual(hints(scene(1, catalog, [known + "阿禾@[阿禾棉袄CH]举起照片。"])), [])
+
     def test_scene_catalog_does_not_replace_shot_tag(self):
         row, = hints(scene(1, [KEY], ["阿禾@[阿禾棉袄CH]握住钥匙。"]))
         self.assertEqual((row["reference"], row["location"]), (KEY, "第1集/1-1/片段1/镜头1"))

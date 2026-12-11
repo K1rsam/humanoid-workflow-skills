@@ -41,6 +41,28 @@ class CastCoverageTests(unittest.TestCase):
     def test_reentry_alias_and_episode_scope(self):
         self.assertEqual(self.validate()["shots"], 3)
 
+    def test_current_queue_requires_exact_identity_and_resolvable_parent(self):
+        self.validate()
+        def check():
+            return validate_cast_coverage(self.ledger, self.story, self.queue, self.ledger["source_sha256"],
+                                          strict_parents=True)
+        self.queue[0].update(story_character_id="l")
+        with self.assertRaisesRegex(ValueError, "与出镜台账冲突"):
+            check()
+        self.queue[0].update(story_character_id="x", depends_on=["夏行母版CH"])
+        with self.assertRaisesRegex(ValueError, "缺少父图任务"):
+            check()
+        self.queue[0].update(depends_on=[], parent_asset_id="other")
+        self.queue[1].update(asset_id="other")
+        with self.assertRaisesRegex(ValueError, "属于其他故事人物"):
+            check()
+        # Historical manifests use the original, less strict verification contract.
+        validate_cast_coverage(self.ledger, self.story, self.queue, self.ledger["source_sha256"],
+                               check_parent_identities=True)
+        self.queue[0].update(parent_asset_id="master")
+        self.queue.append(dict(reference="夏行母版CH", asset_id="master", story_character_id="x"))
+        self.assertEqual(check()["shots"], 3)
+
     def test_docx_uses_locked_bytes_and_exact_extracted_lines(self):
         lines = self.source.read_text(encoding="utf8").splitlines()
         self.source = self.source.with_suffix(".docx")

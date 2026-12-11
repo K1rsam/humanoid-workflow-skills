@@ -437,7 +437,7 @@ def _validate_compact_body(body: list[Line], duration_value: str, allowed_people
     return None
 
 
-def _script(lines: list[Line], errors: list[Diagnostic]) -> dict[str, dict[str, int]]:
+def _script(lines: list[Line], errors: list[Diagnostic], *, allow_repeated_scenes: bool = False) -> dict[str, dict[str, int]]:
     references: dict[str, dict[str, int]] = {name: {} for name in REFERENCE_FIELDS}
     if not lines:
         errors.append(Diagnostic(1, "标准化剧本区块为空"))
@@ -465,8 +465,8 @@ def _script(lines: list[Line], errors: list[Diagnostic]) -> dict[str, dict[str, 
             shot_episode, shot_index = map(int, shot_match.groups())
             if shot_episode != episode or shot_index < 1:
                 errors.append(Diagnostic(shot_line.number, "分镜编号应与当前集一致，且从正整数开始"))
-            if shot_line.text in shots:
-                errors.append(Diagnostic(shot_line.number, "场号重复；若正本确实复用该号，请保留原场号和次序，按源行区分复核后再交付，禁止改号过审"))
+            if shot_line.text in shots and not allow_repeated_scenes:
+                errors.append(Diagnostic(shot_line.number, "场号重复；若正本确实复用该号，请传入 --source 按原剧本场序核验，禁止改号过审"))
             shots.add(shot_line.text)
             shot_count += 1
             index += 1
@@ -769,7 +769,7 @@ def _validate_storyboard(lines: list[Line], errors: list[Diagnostic]) -> None:
         errors.append(Diagnostic(lines[0].number, "主分镜必须至少包含一集、一场和一个片段"))
 
 
-def validate_text(text: str) -> list[Diagnostic]:
+def validate_text(text: str, *, allow_repeated_scenes: bool = False) -> list[Diagnostic]:
     """Return format diagnostics; source completeness must be checked separately."""
     lines = [Line(number, raw) for number, raw in enumerate(text.splitlines(), 1)
              if raw.strip()]
@@ -790,7 +790,7 @@ def validate_text(text: str) -> list[Diagnostic]:
             errors.append(Diagnostic(line.number, "不能使用 Markdown 代码围栏"))
     if errors:
         return errors
-    _script(lines[1:], errors)
+    _script(lines[1:], errors, allow_repeated_scenes=allow_repeated_scenes)
     return errors
 
 
@@ -807,7 +807,7 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, UnicodeError) as exc:
         print(f"无法读取 Markdown 文件：{exc}", file=sys.stderr)
         return 2
-    errors = validate_text(content)
+    errors = validate_text(content, allow_repeated_scenes=bool(args.source))
     if args.source:
         from source_scene_order import check_against_source
         try:

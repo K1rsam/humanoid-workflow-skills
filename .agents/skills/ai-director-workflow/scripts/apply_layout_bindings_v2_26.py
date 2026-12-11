@@ -74,14 +74,14 @@ def require(condition: bool, message: str) -> None:
         raise ValueError(message)
 
 
-def validate_source(text: str) -> None:
+def validate_source(text: str, *, allow_repeated_scenes: bool = False) -> None:
     require(not LAYOUT_BINDING_LINE.search(text) and PENDING_NOTE not in text, 'USE_UNADAPTED_SOURCE')
     path = ROOT / '.agents/skills/18-soulink-v28-export/scripts/validate.py'
     spec = importlib.util.spec_from_file_location('soulink_layout_source_validator', path)
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
-    errors = module.validate_text(text)
+    errors = module.validate_text(text, allow_repeated_scenes=allow_repeated_scenes)
     require(not errors, 'SOURCE_FORMAT_INVALID: ' + '; '.join(map(str, errors[:5])))
 
 
@@ -89,12 +89,14 @@ def source_fragments(text: str) -> tuple[list[str], list[dict]]:
     lines = text.splitlines(keepends=True)
     episode = None
     scene = None
+    scene_occurrence = 0
+    seen_scenes: dict[str, int] = {}
     current = None
     fragments = []
     for index, raw in enumerate(lines):
         line = raw.rstrip('\r\n')
         ep = re.fullmatch(r'第(\d+)集', line)
-        sc = re.fullmatch(r'\d+-\d+', line)
+        sc = re.fullmatch(r'\d+-\d+[A-Za-z]?', line)
         fr = re.fullmatch(r'片段(\d+)', line)
         if ep or sc or fr:
             if current is not None:
@@ -104,9 +106,11 @@ def source_fragments(text: str) -> tuple[list[str], list[dict]]:
             episode = int(ep[1])
         elif sc:
             scene = line
+            seen_scenes[scene] = seen_scenes.get(scene, 0) + 1
+            scene_occurrence = seen_scenes[scene]
         elif fr:
-            current = {'key': (episode, scene, int(fr[1])), 'begin': index,
-                       'end': len(lines)}
+            current = {'key': (episode, scene, int(fr[1])), 'occurrence': scene_occurrence or 1,
+                       'begin': index, 'end': len(lines)}
             fragments.append(current)
     require(bool(fragments), 'NO_SEGMENTS')
     return lines, fragments
@@ -144,7 +148,7 @@ def verify_layout(asset: dict, base: Path) -> dict:
             'review_evidence_sha256': evidence_hash}
 
 
-def render(source: bytes, plan: dict, base: Path, mode: str) -> tuple[str, dict]:
+def render(source: bytes, plan: dict, base: Path, mode: str, *, allow_repeated_scenes: bool = False) -> tuple[str, dict]:
     require(mode in {'pending', 'final'}, 'INVALID_MODE')
     require(plan.get('version') in {'2.26.0', '2.26.1', '2.26.2', '2.26.3', '2.26.4', '2.26.5', '2.27.0'}, 'PLAN_VERSION_MISMATCH')
     if plan['version'] == '2.27.0':
@@ -157,7 +161,7 @@ def render(source: bytes, plan: dict, base: Path, mode: str) -> tuple[str, dict]
         require(plan.get('dialogue_cps') == 6, 'DIALOGUE_CPS_MUST_BE_6')
     require(plan.get('source_md_sha256') == sha256(source), 'SOURCE_HASH_MISMATCH_REVIEW_REQUIRED')
     text = source.decode('utf-8-sig')
-    validate_source(text)
+    validate_source(text, allow_repeated_scenes=allow_repeated_scenes)
     lines, fragments = source_fragments(text)
     rows = plan.get('segments', [])
     require(isinstance(rows, list) and len(rows) == len(fragments), 'SEGMENT_COVERAGE_MISMATCH')
@@ -167,7 +171,9 @@ def render(source: bytes, plan: dict, base: Path, mode: str) -> tuple[str, dict]
         sid = row.get('segment_id')
         require(isinstance(sid, str) and bool(sid.strip()) and sid not in ids, 'SEGMENT_ID_MISSING_OR_DUPLICATE')
         ids.add(sid)
-        key = (row.get('episode'), row.get('scene'), row.get('fragment'))
+        occ = row.get('occurrence', 1)
+        require(type(occ) is int and occ >= 1, 'INVALID_SCENE_OCCURRENCE')
+        key = (row.get('episode'), row.get('scene'), row.get('fragment'), occ)
         require(key not in by_key, 'DUPLICATE_SEGMENT_ADDRESS')
         require(row.get('need') in {'REQUIRED', 'OPTIONAL', 'NONE'}, 'LAYOUT_NEED_REQUIRED')
         require(isinstance(row.get('reason'), str) and bool(row['reason'].strip()), 'SEMANTIC_REASON_REQUIRED')
@@ -177,7 +183,7 @@ def render(source: bytes, plan: dict, base: Path, mode: str) -> tuple[str, dict]
         if row['need'] == 'REQUIRED':
             require(bool(row['layout_id']), 'REQUIRED_LAYOUT_MISSING')
         by_key[key] = row
-    require(set(by_key) == {f['key'] for f in fragments}, 'SEGMENT_ADDRESS_MISMATCH')
+    require(set(by_key) == {(*f['key'], f.get('occurrence', 1)) for f in fragments}, 'SEGMENT_ADDRESS_MISMATCH')
     assets = {}
     names = set()
     for asset in plan.get('layouts', []):
@@ -212,7 +218,7 @@ def render(source: bytes, plan: dict, base: Path, mode: str) -> tuple[str, dict]
     scene_layouts = {}
     binding_count = 0
     for fragment in fragments:
-        row = by_key[fragment['key']]
+        row = by_key[(*fragment['key'], fragment.get('occurrence', 1))]
         if row['layout_id'] is None:
             continue
         indexes = range(fragment['begin'], fragment['end'])

@@ -85,6 +85,49 @@ class TestHandoff(unittest.TestCase):
         self.review_data.update(source_sha256=source_sha, cast_sha256=handoff.cast_scope_hash(self.coverage, [1]))
         self.file("review.json", self.review_data)
 
+    def test_freeze_keeps_original_name_and_v10_rechecks_with_original_contract(self):
+        registry = [dict(reference_tag=r["reference"], asset_id=r["asset_id"]) for r in self.rows]
+        registry[0].update(originalName="掌柜", parent_asset_id="C1")
+        registry[2].update(originalName="掌柜")
+        self.args.registry = self.file("registry.json", {"assets": registry})
+        receipt = handoff.freeze(self.args)
+        self.assertEqual("humanoid-text-handoff/v11", receipt["schema"])
+        queue = handoff.load(self.args.output / handoff.QUEUE)
+        self.assertEqual(["掌柜", "掌柜"], [r["originalName"] for r in queue if r["reference"].endswith("CH")])
+        self.assertEqual(receipt, handoff.check_files(self.args.output))
+        info = handoff.load(self.args.output / handoff.MANIFEST)
+        info["schema"] = "humanoid-text-handoff/v10"
+        for row in queue:
+            row.pop("originalName", None)
+        raw = handoff.packed(queue)
+        (self.args.output / handoff.QUEUE).write_bytes(raw)
+        info["files"][handoff.QUEUE] = handoff.digest(raw)
+        (self.args.output / handoff.MANIFEST).write_bytes(handoff.packed(info))
+        self.assertEqual(info["schema"], handoff.check_files(self.args.output)["schema"])
+
+    def test_frozen_scene_and_prop_prompts_preflight_without_rewriting_text(self):
+        config = {"asset_medium": "2d", "image_aesthetic_profile": "project"}
+        panel = dict(reference="潮汐读数PR", sub_type="system-panel", depends_on=[], prompt="系统面板，标题。")
+        with self.assertRaisesRegex(ValueError, "PANEL_DESIGN_REQUIRED"):
+            handoff.check_prompt_batch([panel], config)
+        self.assertEqual("PASS", handoff.check_prompt_batch([panel], config, check_dependencies=False)["status"])
+        panel["prompt"] = "螺钿边框，顶部潮汐纹图标，下栏显示读数，透明背景。"
+        with self.assertRaisesRegex(ValueError, "TRANSPARENCY_CONFLICT"):
+            handoff.check_prompt_batch([panel], config)
+        config["image_settings"] = {"panel_transparency_purpose": "后期叠加到实拍水面"}
+        original = panel.copy()
+        self.assertEqual("PASS", handoff.check_prompt_batch([panel], config)["status"])
+        self.assertEqual(original, panel)
+        with self.assertRaisesRegex(ValueError, "PROP_STATE_LAYOUT_CONFLICT"):
+            handoff.check_prompt_batch([dict(reference="茶盒PR", prompt="四宫格展示茶盒状态。")], config)
+
+    def test_registry_parent_cannot_be_erased_in_flat_batch(self):
+        registry = [dict(reference_tag=r["reference"], asset_id=r["asset_id"]) for r in self.rows]
+        registry[0].update(depends_on=["掌柜母版CH"])
+        self.rows[0]["depends_on"] = []
+        with self.assertRaisesRegex(ValueError, "漏掉了登记的父依赖"):
+            handoff.queue_rows(self.rows, {"assets": registry}, {})
+
     def test_freeze_checks_original_before_working_scene_and_offline_rechecks(self):
         self.set_numbered_original()
         self.file("locked.md", STORY.replace("\n1-1\n", "\n1-4\n"))

@@ -1,3 +1,9 @@
+# V2.37.0（Humanoid V2.4.0）
+
+- 解决正本合法复用同场号（如 `51-7 → 51-2 → 51-7` 回切）在 `validate.py --source`、`apply_layout_bindings_v2_26.py` 与 `cast_coverage.py` 中的场号重复死锁，并在 `cast_coverage.py` 前置校验纯母版 `CH` 在 `identities` 中的故事身份登记。
+- `dialogue_beats.py` 新增同镜多轮换人开口与串行先后动作的 `effective_speech_window` 真实发声窗核查；`shot_evidence.py` 新增晨/暮时段自然光词冲突与纯画外不可见声源误绑在画 `@[...CH]` 核查。
+- `humanoid_prompt_quality.py` 扩展视线/停手/呼吸节拍型自然 `DELIVERY_CUE`，新增无台词幽灵开口、转场起句单调统计、具体同期声低覆盖预警，以及全剧精确总分钟数、`<5s` 片段清单和 `180–250 分钟` 分季窗口集数统计；预审 >210 分钟主动推荐自然季终集，新增 `references/humanoid_canon_examples.md` 9:16 正典片段、反一次性槽位拼装脚本红线与防 `>1M tokens` 大文件 `read_file` 上下文安全规范。
+
 # V2.36.0（Humanoid V2.3.0）
 
 - 导演从原场的发现、选择和声源落笔。批次共用原文、当集资产和上批末镜。锁定后保留作者给定的机位与动作。收紧藏切、单声重演与道具续挂的定向复核。

@@ -233,7 +233,7 @@ def check_frozen_cast_inputs(source_path: Path, source_bytes: bytes, cast: CastI
     folder = source_path.parent
     manifest = folder / handoff.MANIFEST
     if source_path.name != handoff.MD or not manifest.is_file():
-        if expected_sha is not None or manifest.is_file() and handoff.load(manifest).get("schema") == handoff.SCHEMA:
+        if expected_sha is not None or manifest.is_file() and handoff.load(manifest).get("schema") in handoff.CUT_REVIEW_SCHEMAS:
             raise ValueError("本次导出已绑定文字包回执，须传入对应完整文字包的分镜.md")
         return None, None
     raw = (folder / handoff.MANIFEST).read_bytes()
@@ -241,7 +241,7 @@ def check_frozen_cast_inputs(source_path: Path, source_bytes: bytes, cast: CastI
     actual_sha = transaction.digest(raw)
     if expected_sha is not None and expected_sha != actual_sha:
         raise ValueError("最终导出的文字包与采用的文字回执 SHA-256 不符")
-    receipt = handoff.check_files(folder, actual_sha, original=cast.original if info["schema"] == handoff.SCHEMA else None)
+    receipt = handoff.check_files(folder, actual_sha, original=cast.original if info["schema"] in handoff.CUT_REVIEW_SCHEMAS else None)
     if (info["files"].get(handoff.MD) != transaction.digest(source_bytes)
             or info["source"]["sha256"] != cast.source_sha256
             or info["files"].get(handoff.CAST) != cast.ledger_sha256
@@ -271,7 +271,7 @@ def check_rendered_scene_order(base_md, rendered_md, cast, packet, witness):
         raise ValueError("最终导出集范围与导演配置不一致")
     if cast.original is not None:
         authoritative = handoff.build_source_scene_order(
-            cast.original, cast.source_sha256, scope, legacy_docx=packet is not None and packet["schema"] != handoff.SCHEMA)
+            cast.original, cast.source_sha256, scope, legacy_docx=packet is not None and packet["schema"] not in handoff.CUT_REVIEW_SCHEMAS)
         if witness is not None and witness != authoritative:
             raise ValueError("原剧本的场序证据与冻结记录不符")
         witness = authoritative
@@ -325,6 +325,7 @@ def main() -> int:
     parser.add_argument("--expect-handoff-sha256", help="制图接收的文字包回执 SHA-256，正式导出沿用")
     parser.add_argument("--gate-waivers", type=Path, help="兼容旧文字阶段待办记录；成品核验须通过全部硬门禁")
     parser.add_argument("--facts", type=Path, help="已审实图外观表 visual_facts.json")
+    parser.add_argument("--receipts", type=Path, help="可选：核对实际生图执行回执（run-result.json 或目录），拦截衍生图误走纯 T2I")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--verify-only", action="store_true", help="在原路径核验绑定与审图证据，仅输出 JSON")
     mode.add_argument("--recover-only", action="store_true", help="只恢复中断的发布，只需 --output")
@@ -363,13 +364,18 @@ def main() -> int:
             cap = min(cap, timing_rules.project_segment_cap(config))
 
         source = args.source.read_bytes()
+        allow_repeated = args.original is not None or (
+            args.source.name == "分镜.md" and (args.source.parent / "handoff.json").is_file()
+        )
         layout_report = None
         if args.layout_plan is None:
             native_md = source.decode("utf-8-sig")
-            director.validate_source(native_md)
+            director.validate_source(native_md, allow_repeated_scenes=allow_repeated)
         else:
             plan = records.load(args.layout_plan)
-            native_md, layout_report = director.render(source, plan, args.layout_plan.parent, "final")
+            native_md, layout_report = director.render(
+                source, plan, args.layout_plan.parent, "final", allow_repeated_scenes=allow_repeated
+            )
         lines, fragments = director.source_fragments(native_md)
         if layout_report is None:
             lines = [director.render_catalog(line, []) if line.startswith(("场景：", "人物：", "道具：")) else line
@@ -402,13 +408,13 @@ def main() -> int:
         sys.path.insert(0, str(SKILLS / "ai-director-workflow" / "scripts"))
         from cast_coverage import validate_cast_coverage
         import text_handoff as handoff
-        if packet and packet["schema"] == handoff.SCHEMA:
+        if packet and packet["schema"] in handoff.CUT_REVIEW_SCHEMAS:
             from batch_review_evidence import rendered_shots
             reviewed = rendered_shots(source.decode("utf-8-sig"))
             if list(rendered_shots(markdown).items()) != list(reviewed.items()):
                 raise ValueError("最终渲染改变了独审签收的镜文、镜序或时窗")
         coverage = validate_cast_coverage(cast.ledger, markdown, cast.queue, cast.source_sha256, source_path=cast.original,
-                                          legacy_docx=packet is not None and packet["schema"] != handoff.SCHEMA)
+                                          legacy_docx=packet is not None and packet["schema"] not in handoff.CUT_REVIEW_SCHEMAS)
         design_queue = cast.queue
         if packet_sha is None:
             uses = handoff.collect_usage(handoff.episode_parts(source.decode("utf-8-sig")))
@@ -419,7 +425,15 @@ def main() -> int:
         cast_images = records.validate_cast_images(manifest, cast.ledger, design_queue, require_approved=True,
                                                  manifest_base=args.manifest.parent,
                                                  current_casting=packet is None or packet["schema"] in handoff.FEATURED_SCHEMAS)
+        receipt_audit = None
+        if args.receipts is not None:
+            submission_mod = load_skill_module("gpt-image25-asset-workflow/scripts/submission_checks.py")
+            receipt_audit = submission_mod.verify_execution_receipts(
+                design_queue, args.receipts, require_all_derived=True,
+                manifest_path=args.manifest if packet and packet["schema"] == handoff.SCHEMA else None,
+            )
         selected = collect_referenced_images(references, images)
+        parent_only_retained = sorted(set(images) - set(references))
         md_name = f"{title}_全剧提示词_最终版.md"
         md_bytes = markdown.encode("utf-8")
         summary = {
@@ -427,6 +441,9 @@ def main() -> int:
             "segments": len(fragments),
             "unique_references": len(references),
             "images": len(selected),
+            "manifest_approved_assets": len(images),
+            "parent_only_masters_retained_count": len(parent_only_retained),
+            "parent_only_masters_retained": parent_only_retained[:30],
             "layout_images": len(layout_report["verified_files"]) if layout_report is not None else 0,
             "source_scene_order": scene_review,
             "cast_coverage": coverage,
@@ -434,6 +451,8 @@ def main() -> int:
             "cast_coverage_sha256": cast.ledger_sha256,
             "image_queue_sha256": cast.queue_sha256,
         }
+        if receipt_audit is not None:
+            summary["execution_receipts"] = receipt_audit
         summary["batch_cut_review"] = packet.get("batch_cut_review", "NOT_RECORDED_UNDER_V9") if packet else "UNSIGNED_INPUT"
         if packet_sha is not None:
             summary["text_handoff_sha256"] = packet_sha

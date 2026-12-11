@@ -17,10 +17,11 @@ TEXT_PROP_HINT = re.compile(
     r"存折|欠条|凭条|凭据|寄存|额度|水单|发票|名册|草图|画册|素描"
 )
 from check_base_image_prompts import is_single_character
-from validate_records import verify_visible_pixels
+from image_pixel_review import alpha_stats, assess_alpha, decode_png
+from validate_records import asset_background_mode
 
 
-def review_files(source: Path, *, characters_only: bool = False) -> list[Path]:
+def review_files(source: Path, *, characters_only: bool = False, background_modes=None) -> list[Path]:
     """A manifest lets review read existing PNGs across volumes without staging a flat copy."""
     if source.is_dir():
         return sorted(p for p in source.iterdir() if p.is_file() and
@@ -43,6 +44,8 @@ def review_files(source: Path, *, characters_only: bool = False) -> list[Path]:
         seen.add(name.casefold())
         if hashlib.sha256(path.read_bytes()).hexdigest() != row["final_image"]["sha256"]:
             raise ValueError(f"Image changed after adoption: {name}")
+        if background_modes is not None:
+            background_modes[path] = asset_background_mode(row)
         result.append(path)
     return sorted(result, key=lambda p: p.name)
 
@@ -127,13 +130,17 @@ def load_font(size: int = 20):
 
 def build_sheets(image_dir: Path, out_dir: Path, cols: int = 3, rows: int = 4) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
-    files = review_files(image_dir)
+    background_modes = {}
+    files = review_files(image_dir, background_modes=background_modes)
     if image_dir.resolve() == out_dir.resolve():
         raise ValueError("Review output must be separate from input images")
     report_before = prior_report(out_dir, "review_sheets_report.json")
     previous = report_before.get("pages", {})
     previous_images = report_before.get("verified_pixels_v2", {})
+    previous_alpha = report_before.get("alpha_stats_v1", {})
     verified_pixels = {}
+    alpha_by_hash = {}
+    pixel_issues = {}
     pages = {}
     file_hashes = {}
     reused = 0
@@ -157,14 +164,18 @@ def build_sheets(image_dir: Path, out_dir: Path, cols: int = 3, rows: int = 4) -
         else:
             hashes[digest] = f.name
         try:
-            if digest in previous_images:
+            if digest in previous_images and digest in previous_alpha:
                 w, h, sr, vr = previous_images[digest]
+                stats = previous_alpha[digest]
             else:
-                with Image.open(BytesIO(raw)) as im:
-                    im.load()
-                    verify_visible_pixels(im)
+                with decode_png(raw) as im:
                     w, h = im.size
                     sr, vr = red_pixel_stats(im)
+                    stats = alpha_stats(im)
+            alpha_by_hash[digest] = stats
+            review = assess_alpha(stats, background_modes.get(f, "solid"))
+            if review["errors"] or review["warnings"]:
+                pixel_issues[f.name] = review
             verified_pixels[digest] = [w, h, sr, vr]
             dims_summary[f"{w}x{h}"] = dims_summary.get(f"{w}x{h}", 0) + 1
             if w <= h or abs(9 * w - 16 * h) > 8:
@@ -187,7 +198,8 @@ def build_sheets(image_dir: Path, out_dir: Path, cols: int = 3, rows: int = 4) -
     for start in range(0, len(files), per_sheet):
         chunk = files[start:start + per_sheet]
         sp = out_dir / f"sheet_{start // per_sheet + 1:02d}.jpg"
-        key = page_identity(chunk, file_hashes, ["sheets-v2", cols, rows])
+        key = page_identity(chunk, file_hashes, ["sheets-v3", cols, rows,
+                                                [background_modes.get(p, "solid") for p in chunk]])
         sheets.append(str(sp))
         if reusable_page(sp, key, previous):
             pages[sp.name] = previous[sp.name]
@@ -200,18 +212,29 @@ def build_sheets(image_dir: Path, out_dir: Path, cols: int = 3, rows: int = 4) -
             x0, y0 = c * tw, r * (th + label_h)
             try:
                 with Image.open(f) as im:
-                    rgb = im.convert("RGB")
+                    if alpha_by_hash.get(file_hashes[f], {}).get("hasTransparency"):
+                        rgba = im.convert("RGBA")
+                        rgb = Image.new("RGB", im.size, (192, 192, 192))
+                        rgb.paste(rgba, mask=rgba.getchannel("A"))
+                    else:
+                        rgb = im.convert("RGB")
                     rgb.thumbnail((tw - 4, th - 4))
                     canvas.paste(rgb, (x0 + 2, y0 + label_h + 2))
                     dim = f"{im.width}x{im.height}"
             except Exception:
                 dim = "ERR"
-            draw.rectangle([x0, y0, x0 + tw - 1, y0 + label_h - 1], fill=(28, 28, 28))
-            draw.text((x0 + 6, y0 + 5), f"[{start + idx + 1:03d}] {f.stem} ({dim})"[:48], fill=(255, 255, 255), font=font)
+            issue = pixel_issues.get(f.name, {})
+            errors = issue.get("errors", [])
+            badge = (errors or issue.get("warnings") or [""])[0]
+            label = f"[{start + idx + 1:03d}] {badge} {f.stem} ({dim})"
+            color = (150, 30, 30) if errors else (120, 77, 0) if badge else (28, 28, 28)
+            draw.rectangle([x0, y0, x0 + tw - 1, y0 + label_h - 1], fill=color)
+            draw.text((x0 + 6, y0 + 5), label[:48], fill=(255, 255, 255), font=font)
         pages[sp.name] = save_page(canvas, sp, 88, key)
 
     report = {
-        "status": "PASS" if files and not (corrupt or non_16_9 or duplicates) else "FAIL",
+        "status": "FAIL" if (not files or corrupt or non_16_9 or duplicates
+                             or any(row["errors"] for row in pixel_issues.values())) else "PASS",
         "image_dir": str(image_dir),
         "total_files": len(files),
         "sheets_created": len(sheets) - reused,
@@ -219,6 +242,8 @@ def build_sheets(image_dir: Path, out_dir: Path, cols: int = 3, rows: int = 4) -
         "sheet_paths": sheets,
         "dims_summary": dims_summary,
         "verified_pixels_v2": verified_pixels,
+        "alpha_stats_v1": alpha_by_hash,
+        "pixel_issues": pixel_issues,
         "corrupt": corrupt,
         "non_16_9": non_16_9,
         "duplicates": duplicates,
@@ -324,6 +349,133 @@ def crop_face(source: Path, destination: Path, x_start_ratio: float = 0.67, y_en
         }
 
 
+STATE_SUFFIX_HINT = re.compile(
+    r"(?:默认|日常|母版|常装|工装|工作服|职业装|居家|睡衣|夜班|外出|赴宴|家宴|晚宴|婚礼|成人礼|学生装|"
+    r"冬装|夏装|春装|秋装|雨衣|大衣|围裙|病号|受伤|湿身|失态|光鲜|狼狈|便装|西装|礼服|制服).*$"
+)
+
+
+def _infer_character_stem(stem: str) -> str:
+    clean = stem.removeprefix("角色-").removesuffix("状态")
+    shortened = STATE_SUFFIX_HINT.sub("", clean).strip("-_ ")
+    return shortened if len(shortened) >= 2 else clean
+
+
+def build_identity_rows(image_dir: Path, out_dir: Path, batch_path: Path | None = None,
+                        include_singletons: bool = False, max_cols: int = 5, rows_per_page: int = 4) -> dict:
+    """Build per-character horizontal comparison strips ([★ Master] -> [Outfit 1] -> [Outfit 2]) showing face + 5-view body."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    if image_dir.resolve() == out_dir.resolve():
+        raise ValueError("Review output must be separate from input images")
+    chars = review_files(image_dir, characters_only=True)
+    by_name = {p.name: p for p in chars}
+    groups: dict[str, list[tuple[Path, bool]]] = {}
+
+    if batch_path is not None and batch_path.is_file():
+        queue = json.loads(batch_path.read_text(encoding="utf-8-sig"))
+        ch_queue = {
+            r["reference"]: r for r in queue
+            if isinstance(r, dict) and isinstance(r.get("reference"), str) and r["reference"].endswith("CH")
+        }
+        grouped_rows: dict[str, list[dict]] = {}
+        for ref, r in ch_queue.items():
+            fname = r.get("filename") or f"角色-{ref[:-2]}.png"
+            if fname not in by_name:
+                continue
+            person = str(r.get("story_character_id") or r.get("identity_id") or _infer_character_stem(Path(fname).stem)).strip()
+            grouped_rows.setdefault(person, []).append(r)
+        for person, rlist in grouped_rows.items():
+            group_refs = {r["reference"] for r in rlist}
+            ordered_items: list[tuple[Path, bool]] = []
+            for r in sorted(rlist, key=lambda item: (not group_refs.isdisjoint(item.get("depends_on") or []), item["reference"])):
+                fname = r.get("filename") or f"角色-{r['reference'][:-2]}.png"
+                is_master = group_refs.isdisjoint(r.get("depends_on") or [])
+                ordered_items.append((by_name[fname], is_master))
+            groups[person] = ordered_items
+    else:
+        raw_groups: dict[str, list[Path]] = {}
+        for p in chars:
+            raw_groups.setdefault(_infer_character_stem(p.stem), []).append(p)
+        for person, plist in raw_groups.items():
+            plist_sorted = sorted(plist, key=lambda p: (0 if re.search(r"默认|母版|日常|常装", p.stem) else 1, p.name))
+            groups[person] = [(p, idx == 0) for idx, p in enumerate(plist_sorted)]
+
+    selected_groups = [
+        (person, items) for person, items in sorted(groups.items(), key=lambda kv: (-len(kv[1]), kv[0]))
+        if include_singletons or len(items) >= 2
+    ]
+
+    # Expand characters with > max_cols outfits into continuation rows
+    visual_rows: list[tuple[str, list[tuple[Path, bool]]]] = []
+    for person, items in selected_groups:
+        masters = [it for it in items if it[1]]
+        pin = masters[0] if masters else items[0]
+        for start in range(0, len(items), max_cols):
+            chunk = items[start:start + max_cols]
+            if start > 0 and pin not in chunk:
+                chunk = [pin, *chunk[:max_cols - 1]]
+            label = person if start == 0 else f"{person} (续)"
+            visual_rows.append((label, chunk))
+
+    cell_w, face_h, body_h, label_h, row_header_w = 380, 190, 214, 30, 150
+    row_h = label_h + face_h + body_h + 8
+    font = load_font(17)
+    font_bold = load_font(19)
+    sheets = []
+    errors = []
+    for page_idx, start in enumerate(range(0, len(visual_rows), rows_per_page), 1):
+        page_rows = visual_rows[start:start + rows_per_page]
+        canvas = Image.new("RGB", (row_header_w + max_cols * cell_w, len(page_rows) * row_h), (242, 242, 242))
+        draw = ImageDraw.Draw(canvas)
+        for r_idx, (person_label, row_items) in enumerate(page_rows):
+            y0 = r_idx * row_h
+            draw.rectangle([0, y0, row_header_w - 2, y0 + row_h - 3], fill=(32, 38, 48))
+            draw.text((8, y0 + 14), person_label[:8], fill=(255, 255, 255), font=font_bold)
+            draw.text((8, y0 + 44), f"共{len(row_items)}态同排核脸", fill=(195, 210, 230), font=font)
+            for c_idx, (f, is_master) in enumerate(row_items):
+                x0 = row_header_w + c_idx * cell_w
+                bar_color = (175, 32, 32) if is_master else (45, 45, 45)
+                draw.rectangle([x0, y0, x0 + cell_w - 3, y0 + label_h - 1], fill=bar_color)
+                tag = "★母版 " if is_master else ""
+                draw.text((x0 + 6, y0 + 5), f"{tag}{f.stem.removeprefix('角色-')}"[:20], fill=(255, 255, 255), font=font)
+                try:
+                    with Image.open(f) as im:
+                        w, h = im.size
+                        face = im.crop((int(w * 0.67), 0, w, int(h * 0.50))).convert("RGB")
+                        face.thumbnail((cell_w - 10, face_h - 6))
+                        fx = x0 + (cell_w - face.width) // 2
+                        fy = y0 + label_h + (face_h - face.height) // 2
+                        canvas.paste(face, (fx, fy))
+                        full = im.convert("RGB")
+                        full.thumbnail((cell_w - 10, body_h - 6))
+                        bx = x0 + (cell_w - full.width) // 2
+                        by = y0 + label_h + face_h + (body_h - full.height) // 2
+                        canvas.paste(full, (bx, by))
+                except (OSError, ValueError) as exc:
+                    errors.append({"file": f.name, "reason": str(exc)})
+                border = (195, 35, 35) if is_master else (195, 195, 195)
+                draw.rectangle([x0, y0, x0 + cell_w - 3, y0 + row_h - 4], outline=border, width=3 if is_master else 1)
+        sp = out_dir / f"identity_rows_{page_idx:02d}.jpg"
+        data = BytesIO()
+        canvas.save(data, format="JPEG", quality=90)
+        atomic_write(sp, data.getvalue())
+        sheets.append(str(sp))
+
+    report = {
+        "status": "FAIL" if errors else "PASS",
+        "errors": errors,
+        "image_dir": str(image_dir),
+        "multi_state_characters": len(selected_groups),
+        "rows_rendered": len(visual_rows),
+        "sheets_created": len(sheets),
+        "sheet_paths": sheets,
+        "characters": [{"person": p, "states": [f.name for f, _ in items],
+                        "masters": [f.name for f, m in items if m]} for p, items in selected_groups],
+    }
+    atomic_write(out_dir / "identity_rows_report.json", json.dumps(report, ensure_ascii=False, indent=2).encode("utf-8"))
+    return report
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -345,8 +497,16 @@ def main() -> int:
     p_crop.add_argument("source", type=Path)
     p_crop.add_argument("destination", type=Path)
 
+    p_id = sub.add_parser("identity-rows", help="Generate per-character horizontal [Master -> Outfits] face+body comparison strips")
+    p_id.add_argument("image_dir", type=Path, help="Flat image directory or V2 adopted asset manifest JSON")
+    p_id.add_argument("out_dir", type=Path)
+    p_id.add_argument("--batch", type=Path, help="Optional base_image_prompt_batch.json for exact identity & depends_on grouping")
+    p_id.add_argument("--all-characters", action="store_true", help="Include single-state characters as well")
+    p_id.add_argument("--cols", type=int, default=5)
+    p_id.add_argument("--rows", type=int, default=4)
+
     args = parser.parse_args()
-    if args.command != "crop-face" and (args.rows < 1 or args.cols < 1):
+    if args.command not in {"crop-face"} and (args.rows < 1 or args.cols < 1):
         parser.error("--rows and --cols must be positive")
     if args.command == "sheets":
         res = build_sheets(args.image_dir, args.out_dir, args.cols, args.rows)
@@ -355,6 +515,10 @@ def main() -> int:
     if args.command == "cast-faces":
         leads = [s.strip() for s in args.leads.split(",") if s.strip()]
         res = build_cast_faces(args.image_dir, args.out_dir, leads, args.cols, args.rows)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res["status"] == "PASS" else 1
+    if args.command == "identity-rows":
+        res = build_identity_rows(args.image_dir, args.out_dir, args.batch, args.all_characters, args.cols, args.rows)
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0 if res["status"] == "PASS" else 1
     res = crop_face(args.source, args.destination)

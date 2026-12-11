@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 from collections import defaultdict
+from graphlib import CycleError, TopologicalSorter
 import json
 import re
 import sys
@@ -51,6 +52,8 @@ EMPTY_TEMPLATE = re.compile(
     r"剧本未明示更多外观细节|某某有限公司|XX铁路局|XX%|XX万元|待补充|TODO|TBD"
 )
 GROUP_BOARD = re.compile(r"合板|群演|群像|群众|众人|同伴群|同学群|乘客群")
+GROUP_EXACT_COUNT = re.compile(r"([二两三四五六七八]|\d)(?:人|名)")
+GROUP_EXACT_GUARD = re.compile(r"仅限|严格|恰好|不多不少|禁止多画|不得多出|禁止额外人物|仅画|固定\s*(?:[二两三四五六七八]|\d)\s*(?:人|名)")
 ANIMAL_BOARD = re.compile(r"(?:野猪|双鹰|猛虎|老虎|赤狐|野狼|猎犬|幼犬|宠物|动物|野獾|黑熊|雄鹿|母鹿|骏马|黄牛|水牛|山羊|猎鹰|老鹰)(?:默认|冬季|夏季|幼年|成年|受伤|奔跑)?(?:状态)?$")
 
 
@@ -372,6 +375,164 @@ def wardrobe_issues(batch):
     return issues
 
 
+def dependency_issues(batch) -> list[dict]:
+    """Validate the complete queue, including dependencies outside a submitted slice."""
+    issues = []
+    rows = {}
+    graph = {}
+    singles = {}
+    asset_ids = set()
+    for n, row in enumerate(batch, 1):
+        if not isinstance(row, dict) or not isinstance(row.get("reference"), str):
+            continue  # Report malformed prompt rows in check_batch.
+        ref = row["reference"]
+        if ref in rows:
+            issues.append(dict(row=n, reference=ref, code="DUPLICATE_REFERENCE", detail="导演队列逻辑键重复"))
+        rows[ref] = row
+        asset_id = row.get("asset_id", ref)
+        if not isinstance(asset_id, str) or not asset_id.strip() or asset_id in asset_ids:
+            issues.append(dict(row=n, reference=ref, code="INVALID_ASSET_ID", detail="资产 ID 为空或重号"))
+        else:
+            asset_ids.add(asset_id)
+        deps = row.get("depends_on", [])
+        if (not isinstance(deps, list) or not all(isinstance(dep, str) and dep for dep in deps)
+                or len(set(deps)) != len(deps)):
+            issues.append(dict(row=n, reference=ref, code="INVALID_DEPENDENCIES", detail="父依赖须为去重的逻辑键数组"))
+            deps = []
+        graph[ref] = deps
+        if row.get("textOnlyFromParentReason"):
+            issues.append(dict(row=n, reference=ref, code="PARENT_REFERENCE_BYPASS_FORBIDDEN", detail="母图不允许降为文字"))
+        if ref.endswith("CH") and is_single_character(ref, kind=row.get("asset_kind"), board_layout=row.get("board_layout")):
+            for field in ("originalName", "identity_id", "story_character_id"):
+                if row.get(field) is not None and not isinstance(row[field], str):
+                    issues.append(dict(row=n, reference=ref, code="INVALID_IDENTITY", detail=f"{field} 须为字符串"))
+            singles[ref] = (n, row)
+    for ref, deps in graph.items():
+        missing = sorted(set(deps) - rows.keys())
+        if missing:
+            issues.append(dict(reference=ref, code="MISSING_PARENT_ASSET", detail=f"完整队列缺少母图 {missing}"))
+        explicit = rows[ref].get("parent_asset_id")
+        if explicit and not any(rows[d].get("asset_id", d) == explicit for d in deps if d in rows):
+            issues.append(dict(reference=ref, code="PARENT_REFERENCE_BYPASS_FORBIDDEN",
+                               detail=f"须将登记母版 {explicit} 解析至 depends_on 再提交"))
+    try:
+        tuple(TopologicalSorter(graph).static_order())
+    except CycleError as exc:
+        issues.append(dict(code="CYCLIC_PARENT_DEPENDENCY", detail=str(exc.args[1])))
+    return issues or _identity_issues(singles, graph)
+
+
+def _identity_issues(singles, graph):
+    issues = []
+
+    # Authoritative IDs distinguish namesakes. Only infer missing IDs from an unambiguous alias.
+    owners = defaultdict(set)
+    faces = defaultdict(set)
+    names = {}
+    for ref, (_, row) in singles.items():
+        name = re.sub(r"\s+", "", str(row.get("originalName") or "")).casefold()
+        names[ref] = name
+        person, face = row.get("story_character_id"), row.get("identity_id")
+        if person:
+            if name:
+                owners["name", name].add(person)
+            if face:
+                owners["face", face].add(person)
+        if face:
+            if name:
+                faces["name", name].add(face)
+            if person:
+                faces["person", person].add(face)
+
+    def only(values):
+        return next(iter(values)) if len(values) == 1 else None
+
+    identities = {}
+    for ref, (n, row) in singles.items():
+        name = names[ref]
+        face = row.get("identity_id")
+        person = row.get("story_character_id") or only(owners["face", face]) or only(owners["name", name])
+        if not face:
+            face = only(faces["person", person]) if person else only(faces["name", name])
+        if not person and not face and name and (len(owners["name", name]) > 1 or len(faces["name", name]) > 1):
+            issues.append(dict(row=n, reference=ref, code="AMBIGUOUS_ORIGINAL_NAME", detail="同名异人须补身份 ID"))
+        identities[ref] = (person or None, face or None, name)
+
+    def same_age(a, b):
+        left, right = singles[a][1], singles[b][1]
+        left_bounds, right_bounds = age_bounds(left.get("age")), age_bounds(right.get("age"))
+        stage_a = str(left.get("age_stage") or "").strip().casefold()
+        stage_b = str(right.get("age_stage") or "").strip().casefold()
+        if not left_bounds and not right_bounds and stage_a == stage_b:
+            return True
+        # Local import avoids the validate_records -> check_base_image_prompts import cycle.
+        from validate_records import stage_bounds
+        if not left_bounds and not right_bounds:
+            return bool(stage_bounds(stage_a) and stage_bounds(stage_a) == stage_bounds(stage_b))
+        left_bounds = left_bounds or stage_bounds(stage_a)
+        right_bounds = right_bounds or stage_bounds(stage_b)
+        return bool(left_bounds and right_bounds and
+                    max(left_bounds[0], right_bounds[0]) <= min(left_bounds[1], right_bounds[1]))
+
+    roots = defaultdict(list)
+    for ref, (n, row) in singles.items():
+        person, face, name = identities[ref]
+        linked = False
+        for dep in graph[ref]:
+            if dep not in singles:
+                continue
+            other_person, other_face, other_name = identities[dep]
+            foreign = (person and other_person and person != other_person) or (
+                not (person and other_person) and face and other_face and face != other_face) or (
+                not (person or other_person or face or other_face) and name and other_name and name != other_name)
+            if foreign:
+                issues.append(dict(row=n, reference=ref, code="FOREIGN_CHARACTER_PARENT",
+                                   detail=f"单人身份母图 {dep} 属于其他人物，核对角色登记"))
+            if same_age(ref, dep) and (person, face) == (other_person, other_face) and not foreign:
+                linked = True
+        if not linked and (person or face or name):
+            group = (person, face, name if not (person or face) else None)
+            sibling = next((peer for peer in roots[group] if same_age(ref, peer)), None)
+            if sibling:
+                issues.append(dict(row=n, reference=ref, code="SAME_PERSON_MISSING_PARENT_REFERENCE",
+                                   detail=f"与 {sibling} 同一身份同龄，须通过 depends_on 追到唯一已审母版"))
+            roots[group].append(ref)
+    return issues
+
+
+def dependency_topology_warnings(batch, problems=None) -> list[dict]:
+    """Keep legacy warnings available to callers that render them separately."""
+    if problems is None:
+        problems = dependency_issues(batch)
+    warnings = [dict(issue, code="SAME_IDENTITY_MULTIPLE_ROOTS_WARNING") for issue in problems
+                if issue["code"] == "SAME_PERSON_MISSING_PARENT_REFERENCE"]
+    ch_rows = {}
+    for n, row in enumerate(batch, 1):
+        if not isinstance(row, dict) or not isinstance(row.get("reference"), str):
+            continue
+        ref = row["reference"]
+        if ref.endswith("CH") and is_single_character(ref, kind=row.get("asset_kind"), board_layout=row.get("board_layout")):
+            ch_rows[ref] = (n, row)
+    if any(issue["code"] == "INVALID_DEPENDENCIES" for issue in problems):
+        return warnings
+    for ref, (n, row) in ch_rows.items():
+        deps = [d for d in (row.get("depends_on") or []) if d in ch_rows]
+        for dep in deps:
+            grand_deps = [g for g in (ch_rows[dep][1].get("depends_on") or []) if g in ch_rows]
+            if grand_deps:
+                warnings.append({
+                    "row": n,
+                    "reference": ref,
+                    "code": "MULTI_HOP_WARDROBE_CHAIN_WARNING",
+                    "detail": (
+                        f"角色换装存在多跳链式依赖（{grand_deps[0]} -> {dep} -> {ref}），"
+                        "多轮 i2i 易产生累计脸部与身形漂移；建议改为星型单跳直连原始权威母版"
+                    ),
+                })
+                break
+    return warnings
+
+
 def classify_bundled_prop(stem: str) -> str:
     """Return ALLOW / REVIEW / BLOCK for prop names joining two items with 与/和/及."""
     name = re.sub(r"状态$", "", stem)
@@ -397,7 +558,7 @@ def classify_bundled_prop(stem: str) -> str:
 
 
 def check_batch(batch: object, *, allow_bundled_props: bool = False, aesthetic_profile: str = "period_idol",
-                current_casting: bool = True) -> dict:
+                current_casting: bool = True, check_dependencies: bool = True) -> dict:
     if aesthetic_profile not in {"period_idol", "project"}:
         raise ValueError("Unknown image aesthetic profile")
     if not isinstance(batch, list) or not batch:
@@ -477,6 +638,14 @@ def check_batch(batch: object, *, allow_bundled_props: bool = False, aesthetic_p
             if not single and (row.get("figure_profile") == SELECTED or _find_positive_hit(SPECIAL_FIGURE, prompt)):
                 issues.append({"row": row_number, "reference": reference, "code": "INAPPROPRIATE_GLAMOUR_BODY_TARGET",
                                "detail": "专属造型需绑定导演实际选定的单人身份。"})
+            if not single and not ANIMAL_BOARD.search(reference.removeprefix("角色-").removesuffix("CH")):
+                if (cnt := GROUP_EXACT_COUNT.search(reference)) and not GROUP_EXACT_GUARD.search(prompt):
+                    warnings.append({
+                        "row": row_number,
+                        "reference": reference,
+                        "code": "GROUP_EXACT_HEADCOUNT_REMINDER",
+                        "detail": f"群像名称指定了明确人数（{cnt[0]}），建议在提示词显式锁死“严格恰好{cnt[0]}，禁止多余背景人影”，并在实审逐一点数",
+                    })
             if single:
                 for code, detail in figure_issues(row, prompt, aesthetic_profile == "period_idol", current_casting):
                     issues.append({"row": row_number, "reference": reference, "code": code, "detail": detail})
@@ -493,6 +662,14 @@ def check_batch(batch: object, *, allow_bundled_props: bool = False, aesthetic_p
                 if not row.get("state_reason") and _find_positive_hit(DATED_WARDROBE, prompt):
                     warnings.append({"row": row_number, "reference": reference, "code": "WARDROBE_DATED_STYLE_OR_PALETTE_REVIEW",
                                      "detail": "按本剧年代、职业与场合复核衣装版型、鞋履和做工。"})
+            if not single and not ANIMAL_BOARD.search(reference.removeprefix("角色-").removesuffix("CH")):
+                if (cnt := GROUP_EXACT_COUNT.search(reference)) and not GROUP_EXACT_GUARD.search(prompt):
+                    warnings.append({
+                        "row": row_number,
+                        "reference": reference,
+                        "code": "GROUP_EXACT_HEADCOUNT_REMINDER",
+                        "detail": f"群像名称指定了明确人数（{cnt[0]}），建议在提示词显式锁死“严格恰好{cnt[0]}，禁止多余背景人影”，并在实审逐一点数",
+                    })
             if single:
                 if inv := FIVE_VIEW_INVERTED.search(prompt):
                     issues.append({
@@ -572,6 +749,12 @@ def check_batch(batch: object, *, allow_bundled_props: bool = False, aesthetic_p
                 break
 
     issues.extend(wardrobe_issues(batch))
+    # Draft prompt-only reviews can omit the graph. Submissions always validate the full queue.
+    problems = dependency_issues(batch)
+    if current_casting and check_dependencies and any(
+            isinstance(r, dict) and ("depends_on" in r or r.get("originalName") or r.get("parent_asset_id")) for r in batch):
+        issues.extend(problems)
+    warnings.extend(dependency_topology_warnings(batch, problems))
     return {
         "status": "FAIL" if issues else "PASS",
         "checked": len(batch),
@@ -587,8 +770,10 @@ def current_casting_for_batch(batch_path):
         return True
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "humanoid-one-click" / "scripts"))
     import text_handoff
-    if text_handoff.load(folder / text_handoff.MANIFEST)["schema"] in (text_handoff.FEATURED_SCHEMA, text_handoff.SCENE_SCHEMA):
-        return True  # Preserve the V7/V8 standalone prompt preflight.
+    if text_handoff.load(folder / text_handoff.MANIFEST)["schema"] in (
+        text_handoff.FEATURED_SCHEMA, text_handoff.SCENE_SCHEMA, text_handoff.CUT_REVIEW_SCHEMA
+    ):
+        return True  # Preserve the V7/V8/V9 standalone prompt preflight.
     return text_handoff.check_files(folder)["schema"] in text_handoff.FEATURED_SCHEMAS
 
 
@@ -596,6 +781,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("batch", type=Path, help="JSON array with reference and actual prompt fields")
     parser.add_argument("--submissions", type=Path, help="按导演键校验实际送模的 key/imagegenArgs 子批次")
+    parser.add_argument("--normalize-out", type=Path, help="将校验通过的送模子批次同步补齐 referenced_image_paths 与 image 字段后写出")
+    parser.add_argument("--verify-receipts", type=Path, help="核对生图执行回执（run-result.json 或目录），拦截衍生图误走纯 T2I")
+    parser.add_argument("--require-all-derived-receipts", action="store_true", help="要求队列中全部带 depends_on 的衍生项均有对应图生图回执")
     parser.add_argument("--manifest", type=Path, help="核对换装所用同人同龄母版的采用清单")
     parser.add_argument("--asset-plan", action="store_true", help="只读预览当前文字队列的低频资产与重点身份，不提交生成")
     parser.add_argument("--storyboard", type=Path, help="现行分镜 MD，默认批次的上级项目目录/分镜.md")
@@ -623,10 +811,24 @@ def main() -> int:
             return 0
         batch = json.loads(args.batch.read_text(encoding="utf-8-sig"))
         current_casting = current_casting_for_batch(args.batch)
+        if args.verify_receipts:
+            from submission_checks import verify_execution_receipts
+            receipt_report = verify_execution_receipts(
+                batch, args.verify_receipts, require_all_derived=args.require_all_derived_receipts,
+                manifest_path=args.manifest
+            )
+            print(json.dumps({"status": "PASS", **receipt_report}, ensure_ascii=False))
+            return 0
         if args.submissions:
-            from submission_checks import check_submissions
+            from submission_checks import check_submissions, normalize_submissions
             result = check_submissions(batch, args.submissions, args.manifest, args.aesthetic_profile,
                                        allow_bundled_props=args.allow_bundled_props, current_casting=current_casting)
+            if result["status"] == "PASS" and args.normalize_out:
+                normalized = normalize_submissions(json.loads(args.submissions.read_text(encoding="utf-8-sig")),
+                                                   base_dir=args.submissions.parent)
+                args.normalize_out.parent.mkdir(parents=True, exist_ok=True)
+                args.normalize_out.write_text(json.dumps(normalized, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                result["normalized_out"] = str(args.normalize_out)
         else:
             result = check_batch(batch, allow_bundled_props=args.allow_bundled_props,
                                  aesthetic_profile=args.aesthetic_profile, current_casting=current_casting)

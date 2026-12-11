@@ -555,6 +555,14 @@ def validate_quality(record, base):
         require(record['inspection_level'] == 'video' and bool(videos) and record['passed'], 'Video continuity cannot be claimed from still images')
     return {'asset_id': record['asset_id'], 'record_status': 'RECORD_VALID', 'image_passed': record['passed'], 'media_status': record['media_status']}
 
+def asset_background_mode(asset):
+    mode = asset.get('background_mode', 'solid')
+    require(mode in ('solid', 'rgba'), 'Unknown background_mode')
+    if mode == 'rgba':
+        require(text(asset.get('transparency_purpose')), 'Explicit transparency_purpose required for RGBA')
+    return mode
+
+
 def validate_manifest(record, base):
     required = ('schema_version', 'project_id', 'project', 'visual_bible_version', 'style', 'characters', 'costumes', 'references', 'cast_review', 'assets', 'extras', 'scenes', 'opening_references', 'pending_confirmations')
     fields(record, required, 'manifest')
@@ -616,8 +624,10 @@ def validate_manifest(record, base):
             require(text(costume['approval_basis']), 'Costume selection basis missing')
     names = set()
     final_count = 0
+    pixel_warnings = []
     exported_dirs = {}
     for aid, asset in assets.items():
+        background_mode = asset_background_mode(asset)
         fields(asset, ('canonical_name', 'asset_kind', 'stage', 'bindings', 'reference_ids', 'pixel_copy_required', 'status', 'export_name', 'quality_record', 'approval_basis', 'final_image'), 'asset ' + aid)
         require(asset['asset_kind'] in KINDS and asset['stage'] in STAGES and asset['status'] in STATES, 'Unknown asset type/stage/status')
         require(type(asset['pixel_copy_required']) is bool, 'Asset pixel-copy flag must be boolean')
@@ -670,11 +680,15 @@ def validate_manifest(record, base):
             require(style['confirmed'], 'Generation claimed before medium/style confirmation')
         if asset['status'] in FINAL:
             require(text(asset['approval_basis']) and text(asset['quality_record']) and asset['final_image'] is not None, 'Approved/exported asset lacks selection or quality evidence')
-            final_path = verify_file(asset['final_image'], base, image=True)
-            with __import__('PIL.Image', fromlist=['Image']).open(final_path) as im:
-                require(im.format == 'PNG', 'Final PNG filename does not contain PNG data')
-                if asset['asset_kind'] == 'character':
-                    board_dimensions(asset['stage'], im.size)
+            from image_pixel_review import inspect_png
+            final_path = verify_file(asset['final_image'], base)
+            pixels = inspect_png(final_path, allow_rgba_panels=background_mode == 'rgba')
+            require(pixels['sha256'] == asset['final_image']['sha256'], f'Final image changed during review: {aid}')
+            require(not pixels['errors'], f"{aid}: {', '.join(pixels['errors'])}")
+            if pixels['warnings']:
+                pixel_warnings.append(dict(asset_id=aid, warnings=pixels['warnings']))
+            if asset['asset_kind'] == 'character':
+                board_dimensions(asset['stage'], pixels['size'])
             require(final_path.name == expected, 'Final file name differs from canonical export name')
             qpath = resolved(asset['quality_record'], base)
             quality = load(qpath)
@@ -706,7 +720,8 @@ def validate_manifest(record, base):
         entries = list(directory.iterdir())
         require(all(p.is_file() and p.suffix.lower() == '.png' for p in entries), 'Export directory must be flat and image-only')
         require({p.name.casefold() for p in entries} == filenames, 'Unregistered or missing files in export directory')
-    return {'project_id': record['project_id'], 'record_status': 'RECORD_VALID', 'assets': len(assets), 'released_assets_checked': final_count}
+    return {'project_id': record['project_id'], 'record_status': 'RECORD_VALID', 'assets': len(assets),
+            'released_assets_checked': final_count, 'pixel_warnings': pixel_warnings}
 
 def check_package_cast(manifest, folder, *, require_approved, manifest_base=None):
     scripts = Path(__file__).resolve().parents[2] / 'humanoid-one-click' / 'scripts'
@@ -730,11 +745,14 @@ def main(argv=None):
     selected.add_argument('--text-package', type=Path, help='签收逐镜故事身份并对到采用清单')
     selected.add_argument('--prompt-batch', type=Path, help='独立生图正式采用时，用导演实际送模队列核对所选状态的实图')
     parser.add_argument('--before-generation', action='store_true', help='核对入队清单，允许有待生成的角色')
+    parser.add_argument('--receipts', type=Path, help='核对实际 API/工具生图回执（run-result.json 或目录），拦截 depends_on 衍生图误走纯文生图 T2I')
     args = parser.parse_args(argv)
     if not args.manifest and not args.quality:
         parser.error('Provide --manifest and/or --quality')
     if ((args.text_package or args.prompt_batch) and not args.manifest) or (args.before_generation and not args.text_package):
         parser.error('--text-package / --prompt-batch 需要 --manifest；--before-generation 需要 --text-package')
+    if args.receipts and not (args.text_package or args.prompt_batch):
+        parser.error('--receipts 需配合 --text-package 或 --prompt-batch 提供导演依赖队列')
     try:
         results = []
         if args.manifest:
@@ -743,8 +761,21 @@ def main(argv=None):
             if args.text_package:
                 results.append(check_package_cast(manifest, args.text_package, require_approved=not args.before_generation,
                                                   manifest_base=args.manifest.parent))
+                if args.receipts:
+                    from submission_checks import verify_execution_receipts
+                    import text_handoff
+                    pkg_queue = load(args.text_package.absolute() / 'state' / 'base_image_prompt_batch.json')
+                    schema = load(args.text_package / 'handoff.json')['schema']
+                    results.append(verify_execution_receipts(pkg_queue, args.receipts,
+                                                             manifest_path=args.manifest if schema == text_handoff.SCHEMA else None,
+                                                             require_all_derived=not args.before_generation))
             if args.prompt_batch:
-                results.append(check_standalone_batch(manifest, load(args.prompt_batch), args.manifest.parent))
+                queue_data = load(args.prompt_batch)
+                results.append(check_standalone_batch(manifest, queue_data, args.manifest.parent))
+                if args.receipts:
+                    from submission_checks import verify_execution_receipts
+                    results.append(verify_execution_receipts(queue_data, args.receipts, require_all_derived=True,
+                                                             manifest_path=args.manifest))
         for path in args.quality:
             results.append(validate_quality(load(path), path.parent))
         print(json.dumps({'status': 'RECORD_VALID', 'results': results, 'scope': 'Recorded invariants/files only; no automatic aesthetic or video-continuity judgment'}, ensure_ascii=False, indent=2))

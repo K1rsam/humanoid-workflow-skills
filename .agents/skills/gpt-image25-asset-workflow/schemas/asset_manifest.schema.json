@@ -654,6 +654,14 @@
               "opening_reference"
             ]
           },
+          "background_mode": {
+            "enum": ["solid", "rgba"],
+            "default": "solid"
+          },
+          "transparency_purpose": {
+            "type": "string",
+            "minLength": 1
+          },
           "stage": {
             "enum": [
               "design",
@@ -798,6 +806,11 @@
           "approval_basis",
           "final_image"
         ],
+        "if": {
+          "required": ["background_mode"],
+          "properties": {"background_mode": {"const": "rgba"}}
+        },
+        "then": {"required": ["transparency_purpose"]},
         "additionalProperties": false
       },
       "minItems": 0

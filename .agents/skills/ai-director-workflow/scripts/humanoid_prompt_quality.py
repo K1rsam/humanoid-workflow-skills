@@ -88,10 +88,20 @@ OFFSCREEN_CONTINUATION = re.compile(r"画外[^“]{0,14}[：:]?“|(?:续说|续
 PUNCHLINE_HINT = re.compile(r"！|最高|底价|成交|万|就这么定|我答应|签字|一言为定|滚|离婚|不卖|我不同意")
 # V2.32.0 craft checks
 DELIVERY_CUE = re.compile(
-    r"重音|压低|拔高|发颤|颤声|声音发[虚紧颤哑抖]|哽|停顿|顿了顿|一字一顿|放慢|加快|轻声|厉声|冷声|笑着|低声|沉声|急声|柔声|"
+    r"重音|压低|拔高|发颤|颤声|声音发[虚紧颤哑抖]|哽|停顿|顿了顿|一字一顿|一字一句|放慢|加快|轻声|厉声|冷声|笑着|低声|沉声|急声|柔声|"
     r"扬声|嘟囔|喝道|吼|喊|叹|咬牙|尾音|语气|嗓音|嗓门|脱口|嗔|呢喃|喃喃|哑着|哑声|干笑|冷笑|嗤笑|闷声|小声|大声|高声|"
-    r"慢悠悠|一口气|连声|嘀咕|气声|带着哭腔|拖长|字字|结巴|磕绊|急促|平稳|压着火|憋着|含笑|带笑"
+    r"慢悠悠|一口气|连声|嘀咕|气声|带着哭腔|拖长|字字|结巴|磕绊|急促|平稳|压着火|憋着|含笑|带笑|"
+    r"平声|正色|淡淡|短促|干脆|不紧不慢|不疾不徐|话音(?:一顿|微顿|未落)|咽下|收住话头|抢在[^，。“]{0,8}前|"
+    r"缓了口气|吸了口气|压住呼吸|(?:抬眼|直视|盯住|目光钉在|看向|望向|转向)[^，。“]{0,12}(?:开口|说道|问道|答道|追问|反问)|"
+    r"停下[^，。“]{0,10}(?:才开口|才说|才道|才答)"
 )
+GHOST_SPEECH = re.compile(
+    r"(?:开口|冷声|厉声|沉声|轻声|低声|追问|反问)(?:说道|问道|答道)|说话的(?:腔调|语气|声音)变了"
+)
+GHOST_SPEECH_EXEMPT = re.compile(
+    r"无声|口型|默读|欲言又止|没(?:有)?(?:开口|说话|出声)|未(?:开口|出声)|闭口|不语|正要开口|刚要开口|刚欲开口|原声|画外(?:续|继续)"
+)
+TRANSITION_LEAD = re.compile(r"^(?:顺着|借着|随着|沿着)")
 BACKFACE_FACE_CONFLICT = re.compile(r"(?:背对镜头|背影|背镜|只见后脑)[^。；]{0,20}(?:眼神|眼眶|嘴角|眉头|瞳孔|目光|咬唇|抿嘴|含泪)")
 APPEARANCE_LEAK = re.compile(
     r"身穿|穿着|身着|一身[^，。]{0,6}(?:衣|装|袄|裙|服)|头戴|梳着|扎着(?:辫|马尾|头发)|鬓角花白|满头白发|乌黑(?:短发|长发|头发)|"
@@ -448,10 +458,10 @@ def audit_visual_facts(fragment_texts: list[str], facts: dict) -> list[dict]:
 
 
 def collect_v232_craft(fragment_texts: list[str]) -> dict:
-    """Dialogue delivery cues, back-to-camera face conflicts, appearance leaks, wardrobe vs bedroom scenes."""
+    """Dialogue delivery cues, back-to-camera face conflicts, appearance leaks, wardrobe vs bedroom scenes, ghost speech."""
     dialogue_shots = 0
     with_delivery = 0
-    missing_delivery, backface, leaks, wardrobe = [], [], [], []
+    missing_delivery, backface, leaks, wardrobe, ghost_speech = [], [], [], [], []
     for fidx, frag in enumerate(fragment_texts, 1):
         header = frag.split("片段正文：", 1)[0]
         sc_refs = SC_REF_PATTERN.findall(frag)
@@ -463,12 +473,16 @@ def collect_v232_craft(fragment_texts: list[str]) -> dict:
             body = m[4]
             label = f"片段{fidx} 镜头{m[3]}: {body[:60]}"
             outside = re.sub(r"“[^”]*”", "", re.sub(r"@\[[^\]\r\n]+\]", "", body))
-            if count_spoken_chars(body) >= 4:
+            spoken_n = count_spoken_chars(body)
+            if spoken_n >= 4:
                 dialogue_shots += 1
                 if DELIVERY_CUE.search(outside):
                     with_delivery += 1
                 elif len(missing_delivery) < 20:
                     missing_delivery.append(label)
+            elif spoken_n == 0 and not re.search(LITERAL_TEXT, body):
+                if GHOST_SPEECH.search(outside) and not GHOST_SPEECH_EXEMPT.search(outside):
+                    ghost_speech.append(label)
             if BACKFACE_FACE_CONFLICT.search(outside):
                 backface.append(label)
             for hit in APPEARANCE_LEAK.finditer(outside):
@@ -483,6 +497,54 @@ def collect_v232_craft(fragment_texts: list[str]) -> dict:
         "backface_face_conflicts": backface,
         "appearance_leaks": leaks,
         "wardrobe_scene_reviews": wardrobe,
+        "ghost_speech_without_line": ghost_speech,
+    }
+
+
+def collect_runtime_and_season_stats(text: str) -> dict:
+    """Compute full-MD duration, <5s fragments, and 180-250 min natural season-cutoff window."""
+    total_sec = 0
+    under_5s = []
+    ep_cum = []
+    ep_matches = list(re.finditer(r"(?ms)^第(\d+)集[ \t]*\r?$(.*?)(?=^第\d+集[ \t]*\r?$|\Z)", text))
+    if ep_matches:
+        for epm in ep_matches:
+            ep = int(epm[1])
+            ep_body = epm[2]
+            ep_sec = 0
+            cur_scene = f"{ep}-?"
+            cur_frag = 0
+            for raw in ep_body.splitlines():
+                s = raw.strip()
+                if re.fullmatch(r"\d+-\d+[A-Za-z]?", s):
+                    cur_scene = s
+                elif fm := re.fullmatch(r"片段(\d+)", s):
+                    cur_frag = int(fm[1])
+                elif dm := re.fullmatch(r"时长[：:]\s*(\d+)秒", s):
+                    d = int(dm[1])
+                    ep_sec += d
+                    if d < 5:
+                        under_5s.append(f"第{ep}集/{cur_scene}/片段{cur_frag} ({d}秒)")
+            total_sec += ep_sec
+            ep_cum.append((ep, total_sec, round(total_sec / 60.0, 2)))
+    else:
+        for idx, d_str in enumerate(re.findall(r"(?m)^时长[：:]\s*(\d+)秒[ \t]*\r?$", text), 1):
+            d = int(d_str)
+            total_sec += d
+            if d < 5:
+                under_5s.append(f"片段{idx} ({d}秒)")
+    total_min = round(total_sec / 60.0, 2)
+    cutoff_window = [
+        {"episode": ep, "cumulative_seconds": sec, "cumulative_minutes": mins}
+        for ep, sec, mins in ep_cum
+        if 180.0 <= mins <= 250.0
+    ] if total_min >= 180.0 else []
+    return {
+        "total_duration_seconds": total_sec,
+        "total_duration_minutes": total_min,
+        "under_5s_fragments_count": len(under_5s),
+        "under_5s_fragments": under_5s,
+        "season_cutoff_window_180_250m": cutoff_window,
     }
 
 
@@ -716,8 +778,9 @@ def audit_opening_state_conflict(lock_line: str, first_shot: str) -> list[dict]:
     return issues
 
 
-def inspect_review_sources(text: str) -> dict:
-    return {"dialogue": inspect_dialogue_direction(text), "shots": inspect_shot_evidence(text),
+def inspect_review_sources(text: str, *, v240: bool = True) -> dict:
+    return {"dialogue": inspect_dialogue_direction(text, v240=v240),
+            "shots": inspect_shot_evidence(text, v240=v240),
             "scene_context": inspect_scene_context(text)}
 
 
@@ -821,6 +884,9 @@ def audit_markdown_file(path: Path, facts: dict | None = None, waivers: dict | N
     v231 = collect_v231_findings(frags)
     craft = collect_v232_craft(frags)
     structure = collect_structure_reviews(text, cap)
+    runtime_stats = collect_runtime_and_season_stats(text)
+    transition_leads = sum(1 for b in shot_bodies if TRANSITION_LEAD.match(b.lstrip(" ▲△")))
+    transition_lead_pct = round(100 * transition_leads / max(len(shot_bodies), 1), 1)
     fact_issues = audit_visual_facts(frags, facts) if facts else []
     if fact_issues:
         doc_issues.append({
@@ -878,6 +944,9 @@ def audit_markdown_file(path: Path, facts: dict | None = None, waivers: dict | N
         "metrics": {
             "fragments": len(frags),
             "shots": len(shot_bodies),
+            "total_duration_seconds": runtime_stats["total_duration_seconds"],
+            "total_duration_minutes": runtime_stats["total_duration_minutes"],
+            "under_5s_fragments": runtime_stats["under_5s_fragments_count"],
             "avg_shot_seconds": avg_dur,
             "over_10s_shots": over_10s,
             "over_7s_shots": over_7s,
@@ -885,6 +954,7 @@ def audit_markdown_file(path: Path, facts: dict | None = None, waivers: dict | N
             "avg_visual_chars_per_shot": avg_vis,
             "uniq_clause_ratio": uniq_pct,
             "top5_clause_share": top5_pct,
+            "transition_lead_pct": transition_lead_pct,
             "sound_fragments": snd_frags,
             "sound_in_shots": evidence["metrics"]["sound_in_shots"],
             "specific_sound_in_prefix": evidence["metrics"]["specific_sound_in_prefix"],
@@ -905,6 +975,7 @@ def audit_markdown_file(path: Path, facts: dict | None = None, waivers: dict | N
             "recurring_composite_speakers": len(v231["recurring_composite_speakers"]),
             "visual_fact_contradictions": len(fact_issues),
             "dialogue_delivery_coverage_pct": craft["delivery_coverage_pct"],
+            "ghost_speech_without_line": len(craft["ghost_speech_without_line"]),
             "direction_only_singles": direction["metrics"]["direction_only_singles"],
             "literal_cue_conflicts": direction["metrics"]["literal_conflicts"],
             "simultaneous_voice_conflicts": sum(item["code"] == "HUMANOID_SIMULTANEOUS_VOICE_CONFLICT"
@@ -934,6 +1005,17 @@ def audit_markdown_file(path: Path, facts: dict | None = None, waivers: dict | N
             "cold_open_without_character_count": len(structure["cold_open_without_character"]),
             "slowmo_dolly_overuse_count": len(structure["slowmo_dolly_overuse"]),
             "merge_candidate_count": len(structure["merge_candidates"]),
+            "ghost_speech_without_line_count": len(craft["ghost_speech_without_line"]),
+            "under_5s_fragments_count": runtime_stats["under_5s_fragments_count"],
+            "low_sync_sound_coverage_warning": (
+                f"具体同期声覆盖率偏低 ({round(100 * snd_frags / max(len(frags), 1), 1)}%)，请核查是否漏写具体动作/环境声源"
+                if len(frags) >= 20 and (100 * snd_frags / max(len(frags), 1)) < 50.0 else None
+            ),
+            "transition_lead_monotony_warning": (
+                f"以“顺着/借着/随着/沿着”起句镜头占比偏高 ({transition_lead_pct}%)，建议改用直接具名主语与客观机位"
+                if len(shot_bodies) >= 20 and transition_lead_pct >= 40.0 else None
+            ),
+            "season_cutoff_window_180_250m": runtime_stats["season_cutoff_window_180_250m"],
             "note": "independent_review 列出须签收组。其他线索按原稿和前后镜抽读；机械审查与实际签收分别报告。",
         },
         "doc_issues": doc_issues,
@@ -961,6 +1043,8 @@ def audit_markdown_file(path: Path, facts: dict | None = None, waivers: dict | N
             "cold_open_without_character": structure["cold_open_without_character"][:5],
             "slowmo_dolly_overuse": structure["slowmo_dolly_overuse"][:5],
             "merge_candidates": structure["merge_candidates"][:5],
+            "ghost_speech_without_line": craft["ghost_speech_without_line"][:5],
+            "under_5s_fragments": runtime_stats["under_5s_fragments"][:10],
         },
     }
 

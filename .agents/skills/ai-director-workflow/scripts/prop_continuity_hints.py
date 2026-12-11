@@ -15,7 +15,7 @@ from shot_evidence import PROP_TAG, QUOTES
 NOUN = re.compile(
     r"钥匙串|钥匙|借据|借条|欠条|字据|单据|收据|房契|地契|合同|协议书|账本|账簿|存折|"
     r"证件|工作证|身份证|银行卡|名片|手机|录音笔|对讲机|印章|信封|通知书|车票|手表|怀表|"
-    r"手帕|纸袋|布包|药瓶|药盒|饭盒|竹筐|篮子|茶杯|酒杯|水杯"
+    r"手帕|纸袋|布包|药瓶|药盒|饭盒|竹筐|篮子|茶杯|酒杯|水杯|地图|照片|相片|合影|玉佩|手提箱"
 )
 DECORATION = re.compile(r"(?:默认|折叠|展开|破损|完整|打开|闭合)?状态$")
 SENTENCE = re.compile(r"[。；;！？!?\n]")
@@ -141,8 +141,19 @@ def term_map(catalog, history, view, bound):
 
 
 def resolve_reference(options, catalog, bound, history, owner, actors, lead):
-    if options & bound:
-        return None
+    # A tag for one character's prop must not hide a missing tag for another
+    # character's visually similar prop in the same shot. Require evidence for both.
+    bound_copies = options & bound
+    if bound_copies:
+        def known_holder(ref):
+            observed = history.get(ref)
+            if observed and observed.owner:
+                return observed.owner
+            return next((actor for actor in actors if ref.startswith(actor)), "")
+
+        if not owner or any(known_holder(ref) in ("", owner) for ref in bound_copies):
+            return None
+        options = {ref for ref in options - bound_copies if known_holder(ref) == owner}
     matches = []
     for ref in options:
         observed = history.get(ref)

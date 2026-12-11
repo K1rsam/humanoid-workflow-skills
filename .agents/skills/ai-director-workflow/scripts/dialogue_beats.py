@@ -31,6 +31,12 @@ CONTINUING = re.compile(r"(?:画外|画外音|电话那头|上一镜|前镜|上�
 PREREQUISITE = re.compile(r"(?:从[^，。；：]{1,9})?(?:走出|出来|穿过|跑过|挤过|跨过|退到|冲进|赶到)[^，。；：]{0,6}"
                           r"(?:才(?:开口|说|问)|站稳|站定|坐定)|"
                           r"(?:站稳|坐稳|接稳|拿稳|放稳|推开[^，。；：]{0,5}门|走到[^，。；：]{1,8})[了后，、 ]{0,3}(?:这?才(?:开口|说|问|答)|再(?:开口|说|问))")
+SERIAL_BEAT = re.compile(
+    r"(?:说完|话毕|末字落下|话音落下|尾音落下)[后，、 ]{0,3}(?:这?才|再|便)?(?:转身|起身|走开|离去|塞进|收起|合上|挂断|推门|关门)|"
+    r"(?:(?<!已经)(?:塞进|揣进|收进|装进|折好|叠好|锁好|合上|挂断|咽下|喝完|擦净)[^，。；：]{0,10}|(?:听清|辨清)[^，。；：]{0,8})"
+    r"[后了，、 ]{0,3}(?:这?才(?:开口|说|问|答)|再(?:开口|说|问|答))"
+)
+COMPLETED_OBSERVATION = re.compile(r"(?:看清|看见|见到)[^，。；：]{0,12}已(?:经)?")
 COACT = re.compile(r"边[^，。；：]{1,13}边(?:说|问|答|喊)|(?:同时|一面|一边)[^。；：]{0,12}(?:开口|问道|说道)")
 ACTION = re.compile(r"递出|交到|接稳|托住|捧住|举杯|端(?:起|稳)|托盘|开门|推门|出门|进门|起身|落座|"
                     r"站起|迈步|退后|穿过|跨出|跨过|绕过|拦住|交还|收回|拉开|塞进|掀起|俯身|摊开|"
@@ -82,7 +88,7 @@ def speaker_signal(lead):
                for i in range(len(name[1])-1))
 
 
-def add_dialogue_beats(rows, finding, reviews, errors):
+def add_dialogue_beats(rows, finding, reviews, errors, *, v240: bool = True):
     """Add high-confidence scheduling leads and return literal occurrence counts."""
     dialogue_shots = slot_shots = soft_exclamations = subsecond_spoken = 0
     families = Counter()
@@ -142,11 +148,25 @@ def add_dialogue_beats(rows, finding, reviews, errors):
                                        seconds=float(seconds), spoken_chars=units,
                                        evidence="核开口、动作落点及尾字能否在本镜完成。"))
         prep = PREREQUISITE.search(author_lead(lead))
+        flagged_window = False
         if (seconds is not None and seconds >= 1 and units >= 6 and prep and not carried and not COACT.search(plain)
                 and units >= seconds * 4):
             reviews.append(finding("speech_window", pos, cue=prep[0], shot_lines=[pos["line"]],
                                    seconds=float(seconds), spoken_chars=units, dialogue=words,
                                    evidence="核先决动作从哪一帧完成，以及全句可用的真实声窗。"))
+            flagged_window = True
+        if v240 and not flagged_window and seconds is not None and seconds >= 1 and units >= 10 and not carried and not COACT.search(plain):
+            full_non_quote = MARK.sub("", "。".join([*(l for l, _ in spoken), body[turns[-1][2]:]]))
+            serial_hit = None if COMPLETED_OBSERVATION.search(full_non_quote) else SERIAL_BEAT.search(full_non_quote)
+            turn_switches = max(0, len(spoken) - 1)
+            if turn_switches >= 1 or serial_hit is not None:
+                effective_sec = float(seconds) - 0.45 * turn_switches - (0.8 if serial_hit else 0.0)
+                if effective_sec <= 0.6 or (units / effective_sec) > 6.8:
+                    win_cue = serial_hit[0] if serial_hit else words[:14]
+                    reviews.append(finding("speech_window", pos, cue=win_cue, shot_lines=[pos["line"]],
+                                           seconds=float(seconds), effective_seconds=round(max(0.1, effective_sec), 2),
+                                           turn_count=len(spoken), spoken_chars=units, dialogue=words,
+                                           evidence="同镜多轮换人开口或串行先后动作挤占真实发声窗，核对换气与反应切点。"))
 
         if (seconds is None or seconds <= Decimal("7.5") or carried or len(spoken) != 1
                 or ACTION.search(lead + body[turns[-1][2]:])):

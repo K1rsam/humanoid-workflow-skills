@@ -36,6 +36,73 @@ VALIDATOR_SPEC.loader.exec_module(VALIDATOR)
 
 
 class SoulinkAssetDocumentTests(unittest.TestCase):
+    def test_stage18_detects_missing_master_from_cast_aliases_before_writing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            cast = {"identities": [{"id": "clerk", "refs": ["小贺值班CH", "售票员下班CH"]}]}
+            batch = [
+                dict(reference="小贺值班CH", asset_kind="character", age=36, wardrobe_occasion="售票值班",
+                     wardrobe_signature="藏蓝制服配白衬衫", prompt="正面，眉尾浅痣，藏蓝制服配白衬衫。"),
+                dict(reference="售票员下班CH", asset_kind="character", age=36, wardrobe_occasion="下班回家",
+                     wardrobe_signature="深褐短大衣配灰围巾", prompt="正面，眉尾浅痣，深褐短大衣配灰围巾。"),
+            ]
+            path = state / "base_image_prompt_batch.json"
+            path.write_text(json.dumps(batch), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "SAME_PERSON_MISSING_PARENT_REFERENCE"):
+                MODULE.director_asset_rows(state, cast, {})
+            batch[1]["depends_on"] = ["小贺值班CH"]
+            path.write_text(json.dumps(batch), encoding="utf-8")
+            rows = MODULE.director_asset_rows(state, cast, {})
+            self.assertEqual([row["story_character_id"] for row in rows], ["clerk", "clerk"])
+
+    def test_scene_variation_resolves_registered_parent_and_rejects_removed_references(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            base = {"asset_id": "S1", "reference_tag": "院落日间SC", "prompt": "单机位满幅，无人院落，西墙开门。"}
+            night = {"asset_id": "S2", "reference_tag": "院落夜间SC", "prompt": "单机位满幅，无人院落，同一西门挂灯。",
+                     "parent_asset_id": "S1"}
+            registry = state / "asset_context.json"
+            registry.write_text(json.dumps({"assets": [night, base]}), encoding="utf-8")
+            rows = MODULE.director_asset_rows(state, {"identities": []}, {})
+            self.assertEqual(rows[0]["depends_on"], ["院落日间SC"])
+            night["depends_on"] = ["院落日间SC"]
+            registry.write_text(json.dumps({"assets": [night, base]}), encoding="utf-8")
+            rows[0]["depends_on"] = []
+            (state / "base_image_prompt_batch.json").write_text(json.dumps(rows), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "漏掉了 03 登记的父依赖"):
+                MODULE.director_asset_rows(state, {"identities": []}, {})
+
+    def test_locked_medium_and_approved_style_take_priority_over_generic_animation(self):
+        bible = {"mode": "animation", "style": "3D CG"}
+        self.assertIn("二维", MODULE.asset_style_prefix(bible, {"asset_medium": "2d"}, "道具"))
+        self.assertIn("真人", MODULE.asset_style_prefix(bible, {"asset_medium": "live_action"}, "场景"))
+        self.assertIn("3D", MODULE.asset_style_prefix({}, {"asset_medium": "3d"}, "场景"))
+        self.assertIn("二维", MODULE.asset_style_prefix({"mode": "2D animation"}, {}, "场景"))
+        self.assertNotIn("3D", MODULE.asset_style_prefix({"mode": "animation"}, {}, "场景"))
+        bible["asset_style_prefixes"] = {"场景": "淡彩水墨"}
+        self.assertEqual(MODULE.asset_style_prefix(bible, {"asset_medium": "2d"}, "场景"), "淡彩水墨")
+
+    def test_reviewed_scene_and_legible_prop_survive_an_empty_cast(self):
+        scene_prompt = "二维手绘，空站台雨棚与检票口同侧，满幅无人物。"
+        prop_prompt = "米白车票置于深蓝纯色底，中央大字“七号门”，边缘辅线只用刻度。"
+        batch = [dict(reference="站台日间SC", prompt=scene_prompt, depends_on=[]),
+                 dict(reference="车票PR", prompt=prop_prompt, depends_on=[])]
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            (state / "base_image_prompt_batch.json").write_text(json.dumps(batch), encoding="utf-8")
+            rows = MODULE.director_asset_rows(state, {"identities": []}, {})
+            approved = {row["reference"]: row["prompt"] for row in rows}
+            scene = {"scene": {"location": "站台日间", "props": ["车票"]}}
+            rendered = MODULE.build_asset_generation_prompts([scene], {}, {}, {}, {}, director_context=approved)
+            self.assertEqual(rendered, {"人物": {}, "场景": {"站台日间": scene_prompt}, "道具": {"车票": prop_prompt}})
+            with self.assertRaisesRegex(ValueError, "车票PR 缺少导演已审道具设计"):
+                MODULE.build_asset_generation_prompts([scene], {}, {}, {}, {}, director_context={"站台日间SC": scene_prompt})
+            registry = [{"reference_tag": row["reference"], "prompt": row["prompt"]} for row in batch]
+            registry[1]["prompt"] = prop_prompt.replace("七号门", "六号门")
+            (state / "asset_context.json").write_text(json.dumps({"assets": registry}), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "车票PR 的 03 登记"):
+                MODULE.director_asset_rows(state, {"identities": []}, {})
+
     def test_humanoid_uses_directors_current_age_and_outfit_verbatim(self):
         ref = "值班员童年运动会CH"
         text = ("单人人物标准五视图，左一正面、左二90度纯侧面均从锁骨处裁切，头部、下巴与颈部不入画；"
