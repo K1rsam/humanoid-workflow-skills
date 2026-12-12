@@ -15,6 +15,7 @@ import tempfile
 from zipfile import BadZipFile
 
 from extract_docx_text_for_workflow import extract
+from episode_read import episode_read_view, episode_review_hashes, open_context
 from humanoid_prompt_quality import SHOT_LINE, TIMED_SHOT_PAIR, episode_scope
 from source_scene_order import EP, NUM, number, source_heading_rows
 
@@ -260,6 +261,34 @@ def write_json(data: dict, target: Path | None, inputs: tuple[Path, ...]) -> Non
                       "pending": len(data.get("pending", []))}, ensure_ascii=False))
 
 
+def read_pass(args):
+    board = args.storyboard.read_text(encoding="utf-8-sig")
+    queue = json.loads(args.assets.read_text(encoding="utf-8-sig"))
+    inputs = [args.storyboard, args.assets]
+    if args.registry or args.cast_coverage:
+        # When the raw project queue omits inherited state, sign exactly the same
+        # projection as the companion text handoff. A standalone editor can also
+        # supply the already merged portable queue and omit these two switches.
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "humanoid-one-click/scripts"))
+        from text_handoff import queue_rows, episode_parts, collect_usage
+        def load(path):
+            if not path:
+                return None
+            inputs.append(path)
+            return json.loads(path.read_text(encoding="utf-8-sig"))
+        queue = queue_rows(queue, load(args.registry), collect_usage(episode_parts(board)), cast=load(args.cast_coverage))
+    view = episode_read_view(board, queue, args.episodes)
+    if args.mode == "context":
+        first = json.loads(args.first_read.read_text(encoding="utf-8-sig"))
+        data = open_context(first, view)
+        inputs.extend(p for p in (args.source, args.first_read, args.previous_md) if p)
+        data.update(batch_material(args.source, args.episodes, None, args.previous_md, args.expect_source_sha256))
+        refs = {ref for row in view["episodes"] for card in row["segments"] for ref in card["references"]}
+        data["direct_assets"] = [row for row in queue if row["reference"] in refs]
+        view = data
+    write_json(view, args.output, tuple(inputs))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="mode", required=True)
@@ -274,6 +303,20 @@ def main() -> int:
     brief.add_argument("--previous-md", type=Path, help="已选用的相邻上批分镜")
     brief.add_argument("--expect-source-sha256", help="与开工正本指纹比对")
     brief.add_argument("--output", type=Path)
+    for name, help_text in (("first-read", "逐集仅取可见的执行正文、时窗及用图键"),
+                            ("context", "验证单读版次后展开原文、相邻末镜与定位提示")):
+        p = sub.add_parser(name, help=help_text)
+        p.add_argument("storyboard", type=Path)
+        p.add_argument("--episodes", required=True, type=episode_scope)
+        p.add_argument("--assets", required=True, type=Path)
+        p.add_argument("--registry", type=Path)
+        p.add_argument("--cast-coverage", type=Path)
+        p.add_argument("--output", type=Path)
+        if name == "context":
+            p.add_argument("--first-read", required=True, type=Path)
+            p.add_argument("--source", required=True, type=Path)
+            p.add_argument("--previous-md", type=Path)
+            p.add_argument("--expect-source-sha256")
     for name in ("seams", "approve"):
         p = sub.add_parser(name)
         p.add_argument("storyboard", type=Path)
@@ -292,6 +335,8 @@ def main() -> int:
             data = batch_material(args.source, args.episodes, args.assets, args.previous_md, args.expect_source_sha256)
             inputs = tuple(p for p in (args.source, args.assets, args.previous_md) if p is not None)
             write_json(data, args.output, inputs)
+        elif args.mode in ("first-read", "context"):
+            read_pass(args)
         elif args.mode == "seams":
             data = seam_report(args.storyboard, args.ledger, args.batch_ends)
             write_json(data, args.output, (args.storyboard, args.ledger))
@@ -300,7 +345,7 @@ def main() -> int:
         else:
             rows = json.loads(args.reviews.read_text(encoding="utf-8-sig"))
             print(json.dumps({"accepted": approve(args.storyboard, args.ledger, args.batch_ends, rows)}))
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error, BadZipFile) as e:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, ImportError, sqlite3.Error, BadZipFile) as e:
         print(str(e), file=sys.stderr)
         return 2
     return 0

@@ -160,7 +160,11 @@ def main():
     (out/'episodes').mkdir(exist_ok=True)
 
     cfg={
+        # Keep the original layout engine contract distinct from the suite release.
         "workflow_version":"2.27.0",
+        "humanoid_release":"2.6.0",
+        "director_version":"2.39.0",
+        "handoff_version":12,
         "strict_mode":"V2.27.0",
         "dialogue_cps":6.0,
         "dialogue_cps_range":[5.2,6.4],

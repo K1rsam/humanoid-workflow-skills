@@ -3,7 +3,7 @@ from pathlib import Path
 import json
 import re
 
-from check_base_image_prompts import SELECTED, check_batch, dependency_issues, is_single_character
+from check_base_image_prompts import SELECTED, check_batch, dependency_issues, is_single_character, state_overrides_figure
 from validate_records import (RecordError, body_parents, file_digest, load, observed_parent_boards,
                               require, resolved, unique_rows, validate_quality, verify_cast_age, verify_file)
 
@@ -166,7 +166,13 @@ def check_submissions(queue, submission_path, manifest_path, aesthetic_profile, 
                                                  manifest_path.parent if manifest_path else None, verified, hashed)
         else:
             parent_hashes[key] = {}
-        if not current_casting or row.get("figure_profile") != SELECTED:
+        if row.get("casting_design") and deps:
+            from validate_records import validate_reviewed_parent
+            require(manifest_path, f"{key} 需逐项核实母图验收")
+            for dep in deps:
+                validate_reviewed_parent(manifest, manifest_path.parent, batch[dep])
+        if not current_casting or row.get("figure_profile") != SELECTED or (
+                row.get("casting_design") and state_overrides_figure(row)):
             continue
         parents = body_parents(row, batch)
         if not parents:

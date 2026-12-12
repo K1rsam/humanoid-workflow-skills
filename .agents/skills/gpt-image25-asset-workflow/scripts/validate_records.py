@@ -7,6 +7,7 @@ Only file/pixel inspection requires Pillow. No API key or network is used.
 """
 from pathlib import Path
 from graphlib import TopologicalSorter
+from itertools import combinations
 import argparse
 import hashlib
 import json
@@ -14,14 +15,16 @@ import re
 import sys
 
 from check_base_image_prompts import SELECTED, age_bounds, bust_observations, classify_character_figure_tier
+from visual_review import (PROTOCOL, check_face_windows, check_notes, normalized,
+                           validate_visual_review)
 
 VERSION = '2.0.0'
 CHECKS = ('script_fidelity', 'project_aesthetics', 'cast_distinction',
           'identity_consistency', 'costume_design', 'costume_structure',
           'grooming', 'asset_layout', 'reference_isolation',
           'scene_spatial_consistency', 'pixel_identity_copy')
-KINDS = {'character', 'extras', 'scene', 'prop', 'opening_reference'}
-STAGES = {'design', 'casting', 'costume', 'identity', 'five_view', 'seven_view', 'extras', 'scene', 'prop', 'opening_reference'}
+KINDS = {'character', 'extras', 'animal', 'scene', 'prop', 'opening_reference'}
+STAGES = {'design', 'casting', 'costume', 'identity', 'five_view', 'seven_view', 'extras', 'animal', 'scene', 'prop', 'opening_reference'}
 STATES = {'queued', 'designed', 'generated', 'reviewed', 'revision_needed', 'approved', 'exported'}
 READY = {'generated', 'reviewed', 'approved', 'exported'}
 FINAL = {'approved', 'exported'}
@@ -330,6 +333,12 @@ def check_costumed_bust(row, asset, char, assets, characters, batch, base, *, cu
                                           figure_profile_reason=row.get('figure_profile_reason'))
     require(tier == SELECTED and (text(row.get('story_character_id')) or text(row.get('identity_id'))),
             f'采用造型与导演选定的本人年龄、身份或阶段冲突 {ref}')
+    if row.get('casting_design'):
+        from check_base_image_prompts import state_overrides_figure
+        if state_overrides_figure(row):
+            # Story-specific medical states are reviewed against their signed
+            # profile. Imposing the normal waistline here would erase them.
+            return
     note, hashes = costume_observation(asset, base)
     require(not unresolved_figure_failure(note), f'服装结构实审仍有胸型或腿身不达标观察 {ref}')
     parents = body_parents(row, batch) if current_casting else []
@@ -370,9 +379,139 @@ def check_costumed_bust(row, asset, char, assets, characters, batch, base, *, cu
     raise RecordError(f'厚衣遮挡缺少同一身份同龄版本、已直接观察正侧形体的采用母版 {ref}')
 
 
+def _checked(function, *args, **kwargs):
+    try:
+        return function(*args, **kwargs)
+    except ValueError as exc:
+        raise RecordError(str(exc)) from exc
+
+
+def _review_images(quality, check):
+    ids = quality['checks'][check]['image_ids']
+    return {item['sha256'] for item in quality['images'] if item['image_id'] in ids}
+
+
+def _formal_review(quality, asset, row=None):
+    """Bind all observations to this final image, not only to a comparison board."""
+    digest = asset['final_image']['sha256']
+    for name in applicable_checks(quality):
+        require(digest in _review_images(quality, name), f"{asset['asset_id']} {name} 未引用当前采用图")
+    notes = _checked(check_notes, quality)
+    if asset['asset_kind'] == 'character':
+        require(asset['stage'] == 'five_view', 'V12 正式单人须为五视图')
+        _checked(validate_visual_review, quality.get('visual_review'), digest, row=row)
+    return notes
+
+
+def validate_reviewed_parent(manifest, base, row):
+    """Check only a requested parent before routing. Unrelated work may still be pending."""
+    require(manifest.get('review_protocol') == PROTOCOL, 'V12 母图缺少实审协议')
+    ref = row['reference']
+    aid = row.get('asset_id', ref)
+    asset = unique_rows(manifest['assets'], 'asset_id', '母图清单').get(aid)
+    require(asset and asset['status'] in FINAL and text(asset.get('approval_basis')),
+            f'母版尚未通过，停止相关衍生 {ref}')
+    final = verify_file(asset['final_image'], base, image=True)
+    path = resolved(asset['quality_record'], base)
+    quality = load(path)
+    validate_quality(quality, path.parent)
+    require(quality['passed'] and quality['project_id'] == manifest['project_id'] and all(
+        quality[name] == asset[name] for name in ('asset_id', 'asset_kind', 'stage', 'bindings',
+                                                  'reference_ids', 'pixel_copy_required')),
+        f'母版验收未通过或身份不符 {ref}')
+    require(any(resolved(i['path'], path.parent).resolve() == final.resolve()
+                and i['sha256'] == asset['final_image']['sha256'] for i in quality['images']),
+            f'母版实审未覆盖采用文件 {ref}')
+    if row.get('casting_design'):
+        require(asset['asset_kind'] == 'character' and len(asset['bindings']) == 1,
+                f'母版必须为单人 {ref}')
+        binding = asset['bindings'][0]
+        char = unique_rows(manifest['characters'], 'character_id', '角色')[binding['character_id']]
+        require(char['identity_status'] == 'approved' and char['story_character_id'] == row['story_character_id']
+                and binding['identity_id'] == row['identity_id'] == char['identity_id']
+                and binding['hair_version'] == row['hair_version'] and char['role_tier'] == row['role_tier'],
+                f'母版身份或发型与采用队列不符 {ref}')
+        master = char['identity_master']
+        from PIL import Image
+        with Image.open(verify_file(master, base, image=True)) as source:
+            _checked(check_face_windows, master, source.size, region_boxes)
+        require(master['hair_version'] == binding['hair_version'], f'发型母版不符 {ref}')
+        if master['sha256'] != asset['final_image']['sha256']:
+            _verify_lock(quality, master, asset, path, final)
+    _formal_review(quality, asset, row)
+
+
+def _verify_lock(quality, master, asset, qpath, final_path):
+    require(quality['pixel_copy_required'], 'A different board under an existing identity master requires actual face-region verification')
+    source_id = quality['pixel_copy']['source_image_id']
+    source = next(i for i in quality['images'] if i['image_id'] == source_id)
+    require(source['sha256'] == master['sha256'], 'Pixel-copy source is not the bound identity master')
+    require(quality['pixel_copy']['regions'] == master['face_regions'], 'Pixel-copy regions differ from confirmed master face regions')
+    target = next(i for i in quality['images'] if i['image_id'] == quality['pixel_copy']['target_image_id'])
+    require(target['sha256'] == asset['final_image']['sha256'] and resolved(target['path'], qpath.parent).resolve() == final_path.resolve(), 'Pixel-copy target is not the reviewed final image')
+
+
+def _v12_batch(manifest, batch, base, approved, *, strict=False):
+    if not (strict or manifest.get('review_protocol') == PROTOCOL
+            or any('casting_design' in row for row in batch.values())):
+        return
+    require(manifest.get('review_protocol') == PROTOCOL, 'V12 生图清单必须启用五项实审')
+    assets = unique_rows(manifest['assets'], 'asset_id', '采用清单')
+    chars = unique_rows(manifest['characters'], 'character_id', '生图角色')
+    locks = {}
+    comparators = {}
+    for ref, row in batch.items():
+        if not ref.endswith('CH'):
+            continue
+        asset = assets.get(row.get('asset_id', ref))
+        require(asset is not None, f'未登记人物或动物 {ref}')
+        if approved:
+            require(asset['status'] in FINAL, f'未采用 {ref}')
+        if 'animal' in (row.get('asset_kind'), row.get('board_layout')):
+            require(asset['asset_kind'] == asset['stage'] == 'animal' and not asset['bindings']
+                    and asset['canonical_name'] + 'CH' == ref, f'动物不得套用单人五视 {ref}')
+            continue
+        if not row.get('casting_design'):
+            require(asset['asset_kind'] != 'character', f'V12 缺少单人造型设计 {ref}')
+            continue
+        require(asset['asset_kind'] == 'character' and len(asset['bindings']) == 1,
+                f'V12 单人板缺唯一绑定 {ref}')
+        binding = asset['bindings'][0]
+        char = chars[binding['character_id']]
+        verify_cast_age(row, binding, ref)
+        require(row['role_tier'] == char['role_tier'] and row['hair_version'] == binding['hair_version']
+                and row['story_character_id'] == char['story_character_id']
+                and row['identity_id'] == binding['identity_id'] and asset['canonical_name'] + 'CH' == ref,
+                f'本人发型、身份或角色权重与定稿不符 {ref}')
+        if asset['status'] not in FINAL:
+            continue
+        require(base is not None, 'V12 需提供实际验收文件目录')
+        family = (row['story_character_id'], row['identity_id'],
+                  age_bounds(row.get('age')) or row.get('age_stage'), row['hair_version'])
+        lock = (binding['identity_version'], char['identity_master']['sha256'])
+        require(locks.setdefault(family, lock) == lock, f'{ref} 同龄同发型的身份母版不唯一')
+        quality = load(resolved(asset['quality_record'], base))
+        _formal_review(quality, asset, row)
+        comparators[ref] = _review_images(quality, 'cast_distinction')
+        for dep in row.get('depends_on', []):
+            parent = batch[dep]
+            if not parent.get('casting_design') or parent['story_character_id'] != row['story_character_id']:
+                continue
+            root = assets[parent.get('asset_id', dep)]
+            require(root['status'] in FINAL and
+                    root['final_image']['sha256'] in _review_images(quality, 'identity_consistency'),
+                    f'换装须并排核对本人已审母图 {ref}')
+            if parent['identity_id'] == row['identity_id'] and parent['hair_version'] != row['hair_version']:
+                require(text(row.get('hair_change_reason')) and
+                        normalized(parent['casting_design']['hair']) != normalized(row['casting_design']['hair']),
+                        f'发型版次变化缺少可见依据 {ref}')
+    return comparators
+
+
 def check_standalone_batch(manifest, queue, base):
     """A standalone image job uses its actual director-selected batch as the state authority."""
     batch = unique_rows(queue, 'reference', '实际制图队列')
+    _v12_batch(manifest, batch, base, True)
     characters = unique_rows(manifest['characters'], 'character_id', '生图角色')
     assets = unique_rows(manifest['assets'], 'asset_id', '生图资产')
     reviewed = 0
@@ -394,12 +533,43 @@ def check_standalone_batch(manifest, queue, base):
     return {'selected_boards_checked': reviewed}
 
 
-def validate_cast_images(manifest, cast_coverage, queue, *, require_approved=True, manifest_base=None, current_casting=True):
+def _cast_comparisons(cards, batch, assets, comparators):
+    """One verified comparison in either direction covers a pair across costume changes."""
+    owners = {}
+    for ref in comparators:
+        row = batch[ref]
+        digest = assets[row.get('asset_id', ref)]['final_image']['sha256']
+        owners.setdefault(digest, set()).add(row['story_character_id'])
+    seen = set()
+    for ref, hashes in comparators.items():
+        row = batch[ref]
+        current = assets[row.get('asset_id', ref)]['final_image']['sha256']
+        for digest in hashes - {current}:
+            for other in owners.get(digest, ()):
+                seen.add(tuple(sorted((row['story_character_id'], other))))
+    pairs = set()
+    missing = []
+    for card in cards:
+        roles = {use['id']: batch[use['ref']]['role_tier']
+                 for use in card['cast'] if use['ref'] in comparators}
+        for a, b in combinations(sorted(roles), 2):
+            if not ({roles[a], roles[b]} & {'lead', 'main', 'antagonist'}) or 'minor' in {roles[a], roles[b]}:
+                continue
+            if (a, b) not in pairs and (a, b) not in seen:
+                missing.append((card.get('scene'), card.get('segment'), a, b))
+            pairs.add((a, b))
+    require(not missing, f'缺少同片重点人物并看证据，任选一方在 cast_distinction 引用双方采用图 {missing[:8]}')
+    return len(pairs)
+
+
+def validate_cast_images(manifest, cast_coverage, queue, *, require_approved=True, manifest_base=None,
+                         current_casting=True, strict_review=False):
     """Join verified shot identities to the V2 manifest (itself checked by validate_manifest)."""
     identities = unique_rows(cast_coverage['identities'], 'id', '导演故事角色')
     characters = unique_rows(manifest['characters'], 'character_id', '生图角色')
     assets = unique_rows(manifest['assets'], 'asset_id', '生图资产')
     batch = unique_rows(queue, 'reference', '签收队列')
+    comparators = _v12_batch(manifest, batch, manifest_base, require_approved, strict=strict_review)
     uses = {}
     for card in cast_coverage['cards']:
         for use in card['cast']:
@@ -422,6 +592,10 @@ def validate_cast_images(manifest, cast_coverage, queue, *, require_approved=Tru
         if require_approved:
             require(asset['status'] in FINAL, f'出镜角色仍缺通过实审的图片 {ref}')
         bindings = asset['bindings']
+        if asset['asset_kind'] == 'animal':
+            require('animal' in (row.get('asset_kind'), row.get('board_layout')),
+                    f'动物资产与剧情类型不符 {ref}')
+            continue
         members = {i: identities[i].get('member') for i in people}
         whole_group = any(identities[i].get('group') is True for i in people)
         if not members or whole_group or any(members.values()):
@@ -451,7 +625,8 @@ def validate_cast_images(manifest, cast_coverage, queue, *, require_approved=Tru
         verify_cast_age(row, binding, ref)
         if require_approved and row.get('figure_profile') == SELECTED:
             check_costumed_bust(row, asset, char, assets, characters, batch, manifest_base, current_casting=current_casting)
-        key = (person, binding['age_stage'])
+        age_key = (age_bounds(row.get('age')) if comparators is not None else None) or binding['age_stage']
+        key = (person, age_key)
         prior = same_age.setdefault(key, char)
         if prior['identity_id'] != char['identity_id']:
             require(text(prior.get('identity_link_reason')) and text(char.get('identity_link_reason')),
@@ -462,8 +637,11 @@ def validate_cast_images(manifest, cast_coverage, queue, *, require_approved=Tru
                        binding['identity_version'], binding['hair_version'])
             require(masters.setdefault(version, master['sha256']) == master['sha256'],
                     f'同一身份与妆发版本关联到两套不同的锁脸母版 {person} / {ref}')
-    return {'character_refs_checked': len(uses),
-            'cast_image_status': 'APPROVED' if require_approved else 'REGISTERED'}
+    result = {'character_refs_checked': len(uses),
+              'cast_image_status': 'APPROVED' if require_approved else 'REGISTERED'}
+    if require_approved and comparators is not None:
+        result['cast_pairs_checked'] = _cast_comparisons(cast_coverage['cards'], batch, assets, comparators)
+    return result
 
 def applicable_checks(record):
     names = {'script_fidelity', 'project_aesthetics', 'asset_layout', 'reference_isolation'}
@@ -483,7 +661,7 @@ def validate_quality(record, base):
                 'pixel_copy_required', 'pixel_copy', 'media_status', 'inspection_note', 'passed')
     fields(record, required, 'quality record')
     require(record['schema_version'] == VERSION, 'Legacy quality record: migrate with actual evidence before V2 validation')
-    require(set(record) == set(required), 'Unknown quality fields; V1 scores do not establish V2 approval')
+    require(set(record) <= set(required) | {'visual_review'}, 'Unknown quality fields; V1 scores do not establish V2 approval')
     require(all(text(record[k]) for k in ('project_id', 'asset_id', 'inspection_note')), 'Quality identifiers/inspection note must be nonempty')
     require(record['asset_kind'] in KINDS and record['stage'] in STAGES, 'Unknown asset kind or production stage')
     require(record['inspection_level'] in {'text', 'image', 'video'}, 'Unknown inspection level')
@@ -491,13 +669,13 @@ def validate_quality(record, base):
     require(type(record['has_people']) is bool and type(record['passed']) is bool and type(record['pixel_copy_required']) is bool, 'Boolean quality flags required')
     if record['asset_kind'] in {'character', 'extras'}:
         require(record['has_people'], 'Character/extras cannot bypass checks using has_people=false')
-    if record['asset_kind'] in {'scene', 'prop'}:
-        require(not record['has_people'], 'Scene/prop assets cannot contain people')
+    if record['asset_kind'] in {'scene', 'prop', 'animal'}:
+        require(not record['has_people'], 'Scene/prop/animal assets cannot contain people')
     if record['asset_kind'] == 'character':
         require(record['stage'] in {'design', 'casting', 'costume', 'identity', 'five_view', 'seven_view'}, 'Character stage mismatch')
-    for kind, stage in [('extras', 'extras'), ('scene', 'scene'), ('prop', 'prop'), ('opening_reference', 'opening_reference')]:
+    for kind in ('extras', 'scene', 'prop', 'animal', 'opening_reference'):
         if record['asset_kind'] == kind:
-            require(record['stage'] in {'design', stage}, 'Asset stage mismatch: ' + kind)
+            require(record['stage'] in {'design', kind}, 'Asset stage mismatch: ' + kind)
     bindings = array(record['bindings'], 'quality bindings')
     for binding in bindings:
         fields(binding, BINDING_KEYS, 'quality binding')
@@ -550,6 +728,12 @@ def validate_quality(record, base):
         require(record['inspection_level'] in {'image', 'video'} and bool(images), 'Image evidence required for passed record')
         require(record['text_status'] == 'pass', 'Text checks must pass before image pass')
         require(all(record['checks'][name]['status'] == 'pass' for name in applicable), 'Unresolved applicable quality checks')
+        if 'visual_review' in record:
+            require(record['asset_kind'] == 'character' and record['stage'] == 'five_view',
+                    '五格逐项实审仅用于单人五视图')
+            digest = record['visual_review']['sha256']
+            require(digest in {img['sha256'] for img in images.values()}, '实审哈希未指向实际图像')
+            _formal_review(record, dict(record, final_image={'sha256': digest}))
     require(record['media_status'] in {'MEDIA_CONTINUITY_UNVERIFIED', 'MEDIA_CONTINUITY_VERIFIED'}, 'Unknown media status')
     if record['media_status'] == 'MEDIA_CONTINUITY_VERIFIED':
         require(record['inspection_level'] == 'video' and bool(videos) and record['passed'], 'Video continuity cannot be claimed from still images')
@@ -566,6 +750,8 @@ def asset_background_mode(asset):
 def validate_manifest(record, base):
     required = ('schema_version', 'project_id', 'project', 'visual_bible_version', 'style', 'characters', 'costumes', 'references', 'cast_review', 'assets', 'extras', 'scenes', 'opening_references', 'pending_confirmations')
     fields(record, required, 'manifest')
+    strict = record.get('review_protocol') == PROTOCOL
+    require('review_protocol' not in record or strict, '未知实审协议')
     require(record['schema_version'] == VERSION, 'Legacy manifest: preserve original and migrate explicitly')
     require(all(text(record[k]) for k in ('project_id', 'project', 'visual_bible_version')), 'Manifest identifiers required')
     style = record['style']
@@ -586,6 +772,7 @@ def validate_manifest(record, base):
     for ex in exceptions:
         fields(ex, ('character_ids', 'reason', 'source_evidence'), 'similarity exception')
         require(len(ex['character_ids']) >= 2 and all(i in chars for i in ex['character_ids']) and text(ex['reason']) and bool(ex['source_evidence']), 'Similarity exception lacks known people/explicit basis')
+    locks = {}
     for cid, char in chars.items():
         fields(char, ('story_character_id', 'canonical_name', 'identity_id', 'age_stage', 'identity_version', 'hair_versions', 'role_tier', 'source_evidence', 'face_design', 'body_design', 'wardrobe_signature', 'distinguishing_from', 'identity_link_reason', 'identity_status', 'identity_master', 'approval_basis'), 'character ' + cid)
         require(all(text(char[k]) for k in ('story_character_id', 'canonical_name', 'identity_id', 'age_stage', 'identity_version', 'body_design', 'wardrobe_signature')), 'Incomplete character identity/design: ' + cid)
@@ -606,6 +793,12 @@ def validate_manifest(record, base):
                 if master_layout == 'five_view':
                     board_dimensions(master_layout, im.size)
                 region_boxes(char['identity_master']['face_regions'], im.size, 2 if master_layout == 'five_view' else 3, master_layout)
+                if strict and master_layout == 'five_view':
+                    master = char['identity_master']
+                    _checked(check_face_windows, master, im.size, region_boxes)
+                    key = (char['story_character_id'], char['identity_id'], char['age_stage'], master['hair_version'])
+                    lock = (char['identity_version'], master['sha256'], master['face_regions'])
+                    require(locks.setdefault(key, lock) == lock, f'{cid} 同人同龄同发型的锁脸母版发生漂移')
         else:
             require(char['identity_status'] == 'draft', 'Unknown identity status')
     values = list(chars.values())
@@ -619,6 +812,9 @@ def validate_manifest(record, base):
         names = ('silhouette', 'proportion', 'layers', 'colors', 'materials', 'focal_point', 'shoes_accessories', 'wear', 'occasion', 'grooming')
         fields(costume['design'], names, 'costume design')
         require(all(text(costume['design'][k]) for k in names), 'Costume has unresolved empty design decisions')
+        if strict and costume['status'] == 'approved':
+            require(len({normalized(costume['design'][k]) for k in names}) >= len(names) // 2,
+                    '造型设计的不同维度重复套用同一句话')
         require(costume['status'] in {'draft', 'approved'}, 'Unknown costume status')
         if costume['status'] == 'approved':
             require(text(costume['approval_basis']), 'Costume selection basis missing')
@@ -626,6 +822,7 @@ def validate_manifest(record, base):
     final_count = 0
     pixel_warnings = []
     exported_dirs = {}
+    prior_notes, prior_views = {}, {}
     for aid, asset in assets.items():
         background_mode = asset_background_mode(asset)
         fields(asset, ('canonical_name', 'asset_kind', 'stage', 'bindings', 'reference_ids', 'pixel_copy_required', 'status', 'export_name', 'quality_record', 'approval_basis', 'final_image'), 'asset ' + aid)
@@ -633,7 +830,7 @@ def validate_manifest(record, base):
         require(type(asset['pixel_copy_required']) is bool, 'Asset pixel-copy flag must be boolean')
         if asset['pixel_copy_required']:
             require(asset['asset_kind'] == 'character' and asset['stage'] in {'five_view', 'seven_view'}, 'Unexpected asset pixel-copy flag')
-        prefix = '角色-' if asset['asset_kind'] in {'character', 'extras'} else '道具-' if asset['asset_kind'] == 'prop' else '场景-'
+        prefix = '角色-' if asset['asset_kind'] in {'character', 'extras', 'animal'} else '道具-' if asset['asset_kind'] == 'prop' else '场景-'
         require(text(asset['canonical_name']) and not re.search(r'[A-Za-z][A-Za-z0-9_-]*$', asset['canonical_name'].strip()),
                 'ASSET_ENGLISH_SUFFIX_FORBIDDEN: ' + aid)
         expected = prefix + asset['canonical_name'] + '.png'
@@ -643,8 +840,10 @@ def validate_manifest(record, base):
         bindings = array(asset['bindings'], 'asset bindings')
         if asset['asset_kind'] in {'character', 'extras'}:
             require(bool(bindings), 'People asset lacks explicit identity bindings')
-        if asset['asset_kind'] in {'scene', 'prop'}:
-            require(not bindings, 'Scene/prop has unexpected people bindings')
+        if asset['asset_kind'] in {'scene', 'prop', 'animal'}:
+            require(not bindings, 'Scene/prop/animal has unexpected people bindings')
+        if asset['asset_kind'] == 'animal':
+            require(asset['stage'] == 'animal', '动物资产单独实审，不能进入单人五视图')
         for binding in bindings:
             fields(binding, BINDING_KEYS, 'asset identity binding')
             require(binding['character_id'] in chars, 'Unknown bound character')
@@ -697,22 +896,20 @@ def validate_manifest(record, base):
             require(quality['bindings'] == bindings and quality['reference_ids'] == asset['reference_ids'], 'Quality record is for different identity/costume/reference inputs')
             require(quality['pixel_copy_required'] == asset['pixel_copy_required'], 'Quality record bypasses the asset pixel-copy requirement')
             require(quality['passed'], 'Pending/failed image review cannot be released')
+            if strict:
+                notes = _formal_review(quality, asset)
+                require(prior_notes.setdefault(notes, aid) == aid, f'{aid} 与 {prior_notes[notes]} 整套验收评语重复')
+                if asset['asset_kind'] == 'character':
+                    views = _checked(validate_visual_review, quality['visual_review'], asset['final_image']['sha256'])
+                    require(prior_views.setdefault(views, aid) == aid, f'{aid} 与 {prior_views[views]} 整套画面观察重复')
             require(any(resolved(i['path'], qpath.parent).resolve() == final_path.resolve() and i['sha256'] == asset['final_image']['sha256'] for i in quality['images']), 'Final image is absent from actual review evidence')
             if bindings:
                 require(review['status'] == 'pass', 'People assets require a recorded project cast comparison')
             if asset['asset_kind'] == 'character':
                 require(len(bindings) == 1, 'Single-character board must bind exactly one identity')
                 master = chars[bindings[0]['character_id']]['identity_master']
-                if asset['final_image']['sha256'] != master['sha256']:
-                    require(quality['pixel_copy_required'], 'A different board under an existing identity master requires actual face-region verification')
-            if quality['pixel_copy_required']:
-                source_id = quality['pixel_copy']['source_image_id']
-                source = next(i for i in quality['images'] if i['image_id'] == source_id)
-                master = chars[bindings[0]['character_id']]['identity_master']
-                require(source['sha256'] == master['sha256'], 'Pixel-copy source is not the bound identity master')
-                require(quality['pixel_copy']['regions'] == master['face_regions'], 'Pixel-copy regions differ from confirmed master face regions')
-                target = next(i for i in quality['images'] if i['image_id'] == quality['pixel_copy']['target_image_id'])
-                require(target['sha256'] == asset['final_image']['sha256'] and resolved(target['path'], qpath.parent).resolve() == final_path.resolve(), 'Pixel-copy target is not the reviewed final image')
+                if quality['pixel_copy_required'] or asset['final_image']['sha256'] != master['sha256']:
+                    _verify_lock(quality, master, asset, qpath, final_path)
             if asset['status'] == 'exported':
                 exported_dirs.setdefault(final_path.parent.resolve(), set()).add(final_path.name.casefold())
             final_count += 1
@@ -723,7 +920,8 @@ def validate_manifest(record, base):
     return {'project_id': record['project_id'], 'record_status': 'RECORD_VALID', 'assets': len(assets),
             'released_assets_checked': final_count, 'pixel_warnings': pixel_warnings}
 
-def check_package_cast(manifest, folder, *, require_approved, manifest_base=None):
+def check_package_cast(manifest, folder, *, require_approved, manifest_base=None,
+                       manifest_path=None, receipts_path=None, work_dir=None):
     scripts = Path(__file__).resolve().parents[2] / 'humanoid-one-click' / 'scripts'
     require((scripts / 'text_handoff.py').is_file(), '文字包验签需要同版一键工作流')
     sys.path.insert(0, str(scripts))
@@ -732,10 +930,57 @@ def check_package_cast(manifest, folder, *, require_approved, manifest_base=None
     receipt = text_handoff.check_files(folder)
     coverage = folder / 'state' / 'cast_coverage.json'
     require(coverage.is_file(), '此文字包缺逐镜出镜身份；先回原剧本补录并重新冻结')
-    return validate_cast_images(manifest, text_handoff.load(coverage),
-                                text_handoff.load(folder / text_handoff.QUEUE),
-                                require_approved=require_approved, manifest_base=manifest_base,
-                                current_casting=receipt["schema"] in text_handoff.FEATURED_SCHEMAS)
+    strict = receipt['schema'] == 'humanoid-text-handoff/v12'
+    queue = text_handoff.load(folder / text_handoff.QUEUE)
+    if strict and require_approved:
+        from release_audit import reviewed_queue, audit_production, production_root
+        require(manifest_path is not None, 'V12 实审需指定清单路径')
+        receipts_path = receipts_path or production_root(manifest_path, receipts_path, work_dir) / 'receipts'
+        queue = reviewed_queue(folder, manifest_path, receipts_path, work_dir=work_dir)
+    elif strict and manifest_path is not None:
+        from release_audit import production_root
+        from casting_pilot import verify_pilot
+        root = production_root(manifest_path, receipts_path, work_dir)
+        if (root / 'pilot/approval.json').is_file():
+            queue = verify_pilot(queue, load(folder / text_handoff.CONFIG), root,
+                                 manifest_path=manifest_path, final=False)
+    result = validate_cast_images(manifest, text_handoff.load(coverage), queue,
+                                  require_approved=require_approved, manifest_base=manifest_base,
+                                  current_casting=receipt["schema"] in text_handoff.FEATURED_SCHEMAS,
+                                  strict_review=strict)
+    if strict and require_approved:
+        result['execution_receipts'] = audit_production(queue, load(folder / text_handoff.CONFIG),
+                                                       manifest_path, receipts_path)
+    return result
+
+
+def check_prompt_batch_release(args, manifest):
+    """Use the actual selected casting direction for standalone V12 approval."""
+    from casting_pilot import read_inputs, verify_pilot
+    queue, config = read_inputs(argparse.Namespace(batch=args.prompt_batch, config=args.config,
+                                                  work_dir=args.work_dir))
+    strict = config.get('handoff_version') == 12
+    require(strict or (manifest.get('review_protocol') != PROTOCOL and args.work_dir is None),
+            'V12 独立生图须提供同版配置和试样工作目录')
+    if strict:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'humanoid-one-click' / 'scripts'))
+        from release_audit import production_root, audit_production
+        from featured_casting import validate_casting_v12
+        require(manifest.get('review_protocol') == PROTOCOL, 'V12 独立生图需启用五项实审')
+        handoff = args.prompt_batch.parent.parent / 'handoff.json'
+        require(args.prompt_batch.parent.name != 'state' or not handoff.is_file(),
+                '冻结包使用 --text-package 验签，不能按独立制图采用')
+        root = production_root(args.manifest, args.receipts, args.work_dir)
+        queue = verify_pilot(queue, config, root, manifest_path=args.manifest)
+        validate_casting_v12(config, queue)
+    results = [check_standalone_batch(manifest, queue, args.manifest.parent)]
+    if strict:
+        results.append(audit_production(queue, config, args.manifest, args.receipts or root / 'receipts'))
+    elif args.receipts:
+        from submission_checks import verify_execution_receipts
+        results.append(verify_execution_receipts(queue, args.receipts, require_all_derived=True,
+                                                 manifest_path=args.manifest))
+    return results
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
@@ -745,6 +990,8 @@ def main(argv=None):
     selected.add_argument('--text-package', type=Path, help='签收逐镜故事身份并对到采用清单')
     selected.add_argument('--prompt-batch', type=Path, help='独立生图正式采用时，用导演实际送模队列核对所选状态的实图')
     parser.add_argument('--before-generation', action='store_true', help='核对入队清单，允许有待生成的角色')
+    parser.add_argument('--work-dir', type=Path, help='V12 试样和生产状态目录')
+    parser.add_argument('--config', type=Path, help='独立生图配置，默认使用队列旁的 project_config.json')
     parser.add_argument('--receipts', type=Path, help='核对实际 API/工具生图回执（run-result.json 或目录），拦截 depends_on 衍生图误走纯文生图 T2I')
     args = parser.parse_args(argv)
     if not args.manifest and not args.quality:
@@ -753,6 +1000,10 @@ def main(argv=None):
         parser.error('--text-package / --prompt-batch 需要 --manifest；--before-generation 需要 --text-package')
     if args.receipts and not (args.text_package or args.prompt_batch):
         parser.error('--receipts 需配合 --text-package 或 --prompt-batch 提供导演依赖队列')
+    if args.work_dir and not (args.text_package or args.prompt_batch):
+        parser.error('--work-dir 需配合 --text-package 或 --prompt-batch')
+    if args.config and not args.prompt_batch:
+        parser.error('--config 仅配合 --prompt-batch 使用')
     try:
         results = []
         if args.manifest:
@@ -760,22 +1011,17 @@ def main(argv=None):
             results.append(validate_manifest(manifest, args.manifest.parent))
             if args.text_package:
                 results.append(check_package_cast(manifest, args.text_package, require_approved=not args.before_generation,
-                                                  manifest_base=args.manifest.parent))
-                if args.receipts:
+                                                  manifest_base=args.manifest.parent, manifest_path=args.manifest,
+                                                  receipts_path=args.receipts, work_dir=args.work_dir))
+                schema = load(args.text_package / 'handoff.json')['schema']
+                if args.receipts and schema != 'humanoid-text-handoff/v12':
                     from submission_checks import verify_execution_receipts
-                    import text_handoff
                     pkg_queue = load(args.text_package.absolute() / 'state' / 'base_image_prompt_batch.json')
-                    schema = load(args.text_package / 'handoff.json')['schema']
                     results.append(verify_execution_receipts(pkg_queue, args.receipts,
-                                                             manifest_path=args.manifest if schema == text_handoff.SCHEMA else None,
+                                                             manifest_path=args.manifest if schema == 'humanoid-text-handoff/v11' else None,
                                                              require_all_derived=not args.before_generation))
             if args.prompt_batch:
-                queue_data = load(args.prompt_batch)
-                results.append(check_standalone_batch(manifest, queue_data, args.manifest.parent))
-                if args.receipts:
-                    from submission_checks import verify_execution_receipts
-                    results.append(verify_execution_receipts(queue_data, args.receipts, require_all_derived=True,
-                                                             manifest_path=args.manifest))
+                results.extend(check_prompt_batch_release(args, manifest))
         for path in args.quality:
             results.append(validate_quality(load(path), path.parent))
         print(json.dumps({'status': 'RECORD_VALID', 'results': results, 'scope': 'Recorded invariants/files only; no automatic aesthetic or video-continuity judgment'}, ensure_ascii=False, indent=2))

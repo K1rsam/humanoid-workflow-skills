@@ -1,5 +1,7 @@
 """Triage real uses before freezing the asset queue. This report never changes the queue."""
 from collections import Counter, defaultdict
+import hashlib
+import json
 import re
 
 
@@ -40,6 +42,11 @@ DRESSING_TERM = {"铁锅": "锅", "坐凳": "凳", "椅子": "椅", "空箱": "�
 VISIBLE_DESIGN = re.compile(r"衣|装|裤|鞋|裙|袖|袄|领|衫|布|围裙|衬衫|背心|腰带|围巾|发髻|短发|长发|编发|卷发|头发|眼|眉|脸|轮廓|颊|鼻|鬓|肤|纹|体形|体型|身形|肩|妆|下颌|配色|银灰|格纹|costume|sleeve|hair|coat|dress|shirt", re.I)
 PROP_BASIS = re.compile(r"递|交|握|端|放|拿|接|藏|喝|碰|读|握持|同框|同时|同桌|分用|归属|主人|家用|共用|专用|套|形状|大小|尺寸|材质|纹|釉|口沿|缺口|手柄|颜色|年代|相认|辨认|特写|hand|cup|size|material", re.I)
 FIXTURE_BASIS = re.compile(r"位置|方位|跨场|墙|门|窗|过道|开灯|关灯|明暗|开合|按|手边|够到|够得着|遮挡|识别|操作|景深|近景|特写|清晰|焦点|switch|wall|position", re.I)
+KEEP_SINGLE = re.compile(
+    r"辨|认出|识别|读|数字|文字|字样|字迹|标记|刻痕|图案|证据|物证|证物|线索|伏笔|焦点|特写|"
+    r"交接|转交|递给|递到|收回|交还|物主|归属|区分|分属|同框|同桌|分别|数量|连续|连戏|跨[场集镜]|"
+    r"前后|变化|状态|破损|露出|遮挡|尺寸|缺口|位置|方位|操作|开合|触发|结局|反转|后果|"
+    r"read|evidence|identify|continuity|transfer|distinguish|close.up|state", re.I)
 
 
 def shot_context(storyboard):
@@ -203,7 +210,40 @@ def refers_to_design(reason, item):
     return False
 
 
-def review_asset_plan(queue, config, storyboard, *, cast=None, v240: bool = True):
+def review_singletons(queue, storyboard, cast, protected, reuse_candidates):
+    """Supersede the V11 family-only comparison with shot-level decisions."""
+    from prop_economy import prop_economy
+
+    inventory = prop_economy(queue, storyboard, cast)
+    rows = {r["reference"]: r for r in queue}
+    mapped = {item["reference"]: item for item in inventory["items"]}
+    # Existing non-PR review and legacy schemas are independent of this pass.
+    # Preserve V11 same-scene sharing leads for recurring cups, seats, etc.
+    # They can share an existing PR even when a physical image is necessary.
+    protected[:] = [p for p in protected if p["reference"] not in mapped]
+    reuse_candidates[:] = [p for p in reuse_candidates
+                           if mapped[p["reference"]]["shots"] > 1 and not mapped[p["reference"]]["dependencies"]]
+    recurring = {item["reference"] for item in reuse_candidates}
+    for ref, item in mapped.items():
+        row = rows[ref]
+        if ref in recurring:
+            continue
+        if item["action"] == "independent":
+            protected.append(dict(reference=ref, reason=item["reason"], episodes=row.get("episodes"),
+                                  required_for_episodes=row.get("required_for_episodes"), scenes=item["scenes"]))
+        elif item["singleton"]:
+            # Bind retained exceptions to the actual shot, choice and design.
+            raw = json.dumps([item, row.get("prompt")], sort_keys=True, ensure_ascii=False)
+            revision = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+            reuse_candidates.append({
+                "id": f"prop_necessity/{ref}/{revision}", "reference": ref, "code": "prop_necessity",
+                "scenes": item["scenes"], "coordinates": item["coordinates"], "alternatives": item["alternatives"],
+                "recommendation": item["action"], "reason": item["reason"], "evidence": item["evidence"],
+            })
+    return inventory
+
+
+def review_asset_plan(queue, config, storyboard, *, cast=None, v240: bool = True, v260: bool = False):
     """For freeze/verify, queue_rows already validated direct episodes and transitive requirements."""
     from check_base_image_prompts import age_bounds, is_single_character
 
@@ -356,7 +396,10 @@ def review_asset_plan(queue, config, storyboard, *, cast=None, v240: bool = True
                         "repeated_design_reasons": sorted(template_reasons),
                         "design_evidence": design, "evidence": list(dict.fromkeys(
                             design + list(uses.get(ref, {}).values())[:2] + [s["quote"] for s in source_examples[person] + role_examples[person]]))})
-    return {"frequency": {"planned": len(rows), "by_kind": dict(sorted(kind_counts.items())),
+    extra = {}
+    if v260:
+        extra["prop_economy"] = review_singletons(queue, storyboard, cast, protected, reuse_candidates)
+    return {**extra, "frequency": {"planned": len(rows), "by_kind": dict(sorted(kind_counts.items())),
                           **shot_counts,
                           "single_character_states": sum(map(len, identities.values())),
                           "unknown_age_states": unknown_count,
@@ -381,6 +424,7 @@ def validate_asset_plan_review(plan, decisions):
         if len(people) >= 3:
             raise ValueError(f"三个以上重点人物的批次造型理由相同，先修改导演登记与批次，再核各自的实际选角：{sorted(people)}")
     signed_cast_reasons = defaultdict(set)
+    retained_reasons = set()
     for row in decisions:
         if not isinstance(row, dict):
             raise ValueError("资产预审记录须含 ids、witness、excerpt、reason")
@@ -398,7 +442,9 @@ def validate_asset_plan_review(plan, decisions):
                 (pending[key]["scenes"], pending[key]["alternatives"]) != (item["scenes"], item["alternatives"])
                 for key in ids):
             raise ValueError("道具仅可将同场且有相同备选的物件合并审看")
-        if not any(excerpt.strip() in e for e in item["evidence"]) or sum(c.isalnum() for c in excerpt) < 2:
+        min_chars = 1 if item["code"] == "prop_necessity" and not any(
+            sum(c.isalnum() for c in e) >= 2 for e in item["evidence"]) else 2
+        if not any(excerpt.strip() in e for e in item["evidence"]) or sum(c.isalnum() for c in excerpt) < min_chars:
             raise ValueError(f"摘句不属于这项的真实镜头、动作或造型 {witness}")
         if not isinstance(reason, str) or reason.strip() == excerpt.strip():
             raise ValueError(f"对着摘句说明本项的取舍 {witness}")
@@ -409,6 +455,13 @@ def validate_asset_plan_review(plan, decisions):
             signed_cast_reasons[key].add(item["person"])
             if len(signed_cast_reasons[key]) >= 3:
                 raise ValueError(f"三个不同人物共用同一句选角签收，逐人说明本人的实际造型与来源 {witness}")
+        elif item["code"] == "prop_necessity":
+            signature = re.sub(r"[\W_]+", "", reason).casefold()
+            if len(ids) != 1 or not KEEP_SINGLE.search(reason) or reason.strip() == item["reason"]:
+                raise ValueError(f"单镜独立道具逐件说明观众须辨认的细节、操作或剧情后果，拟合并项先改镜文与队列 {witness}")
+            if signature in retained_reasons:
+                raise ValueError(f"单镜独立道具复用了同一句理由，请对照每个镜头分别核实 {witness}")
+            retained_reasons.add(signature)
         elif not (FIXTURE_BASIS if item["code"] == "scene_fixture" else PROP_BASIS).search(reason):
             raise ValueError(f"说明本场固定位置、操作、物件归属、可辨差异或实际取景的取舍 {witness}")
         for key in ids:

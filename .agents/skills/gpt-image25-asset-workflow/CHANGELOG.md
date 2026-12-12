@@ -1,3 +1,7 @@
+# V2.12.0（Humanoid V2.6.0）
+
+新剧逐人登记选角、皮肤、发型、衣装、面料和光影。按剧情变化检查跨状态母图，按场次并排审图。增加 A/B 试样、用户选择与新图预算估算。V12 导出核实采用图、实际提示词、参考图片和复用来源。旧版沿原合同验证。
+
 # V2.10.0（Humanoid V2.4.0）
 
 - **彻底堵死衍生换装图静默退化纯 T2I 变脸漏洞**：`submission_checks.py`、`check_base_image_prompts.py` 与 `validate_records.py` 扩展对全部含 `depends_on` 资产（不限 `adult_glamour_female`，覆盖全部单人换装、多时辰场景与衍生道具）的物理参考图核验，新增 `--normalize-out`（自动镜像双写 `referenced_image_paths` 与 `image`）及 `--verify-receipts` / `--receipts`（直接读取 `run-result.json` 或回执目录硬拦截 `/images/generations` 或空 `references` 的伪 I2I 任务）。

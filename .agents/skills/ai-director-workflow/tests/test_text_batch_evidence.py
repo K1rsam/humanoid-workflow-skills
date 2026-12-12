@@ -133,6 +133,58 @@ class BatchEvidenceTest(unittest.TestCase):
             evidence.write_json({},self.md,(self.md,))
         self.assertEqual(self.md.read_text(encoding='utf-8'),self.base)
 
+    def test_first_read_and_context_cli(self):
+        self.file.write_text("第1集\n1-1 日 内\n隔壁传来落物声。\n", encoding="utf-8")
+        self.md.write_text(episode(1).replace("伸手触门", "看见门外又起回响"), encoding="utf-8")
+        queue = self.root / "jobs.json"
+        jobs = [dict(reference="陈峰常服状态CH", prompt="立领衬衣", depends_on=["陈峰母图CH"]),
+                dict(reference="陈峰母图CH", prompt="方脸短发", depends_on=[]),
+                dict(reference="病房夜间状态SC", prompt="病床在门对面", depends_on=[])]
+        queue.write_text(json.dumps(jobs), encoding="utf-8")
+        first = self.root / "read.json"
+        cmd = [sys.executable, "-B", "-X", "utf8", evidence.__file__]
+        shared = [str(self.md), "--episodes", "1", "--assets", str(queue)]
+        data = json.loads(subprocess.check_output(cmd + ["first-read"] + shared))
+        self.assertIn("看见门外又起回响", str(data))
+        self.assertNotIn("隔壁传来落物声", str(data))
+        self.assertNotIn("advisory", str(data))
+        self.assertNotIn("方脸短发", str(data))
+        later = cmd + ["context"] + shared + ["--source", str(self.file), "--first-read", str(first)]
+        first.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(subprocess.run(later, capture_output=True).returncode, 2)
+        data["episodes"][0]["first_read"] = "只听得见回声，看不清指的是什么。"
+        first.write_text(json.dumps(data), encoding="utf-8")
+        opened = json.loads(subprocess.check_output(later))
+        self.assertIn("隔壁传来落物声", str(opened))
+        self.assertEqual(opened["advisory"][0]["shot"], 1)
+        self.assertEqual(len(opened["direct_assets"]), 2)
+        jobs[1]["prompt"] += "戴眼镜"
+        queue.write_text(json.dumps(jobs), encoding="utf-8")
+        self.assertEqual(subprocess.run(later, capture_output=True).returncode, 2)
+
+    def test_advice_ignores_literal_taste_and_quoted_line(self):
+        sample = episode(1).replace("伸手触门", "用舌尖尝一口，说：“看见隔壁响起脚步声。”")
+        jobs = [dict(reference=name, prompt="绘图", depends_on=[]) for name in ("陈峰常服状态CH", "病房夜间状态SC")]
+        data = evidence.episode_read_view(sample, jobs)
+        data["episodes"][0]["first_read"] = "人物先尝味后开口。"
+        self.assertEqual(evidence.open_context(data, data)["advisory"], [])
+
+    def test_unchanged_episode_and_unrelated_assets_keep_version(self):
+        jobs = [dict(reference=name, prompt="绘图", depends_on=[]) for name in ("陈峰常服状态CH", "病房夜间状态SC")]
+        first = evidence.episode_review_hashes(self.base, jobs)
+        jobs.append(dict(reference="甲CH", prompt="侧脸", depends_on=[]))
+        second = evidence.episode_review_hashes(self.base.replace("第4集开镜", "第四集先停一下"), jobs)
+        self.assertEqual([e for e in first if first[e] != second[e]], [4])
+
+    def test_context_prompts_for_threshold_and_multiple_destinations(self):
+        sample = episode(1).replace("在画左门边", "站在门外").replace("伸手触门", "推过门槛")
+        sample = sample.replace("握住门把", "将纸条递到甲、乙手中")
+        jobs = [dict(reference=name, prompt="绘图", depends_on=[]) for name in ("陈峰常服状态CH", "病房夜间状态SC")]
+        data = evidence.episode_read_view(sample, jobs)
+        data["episodes"][0]["first_read"] = "门外的人向里探身。"
+        flags = evidence.open_context(data, data)["advisory"]
+        self.assertEqual([row["shot"] for row in flags], [1, 2])
+
     def test_empty_source_and_status_only_receipt(self):
         self.file.write_text('  \n',encoding='utf-8')
         with self.assertRaisesRegex(ValueError,'正文为空'):

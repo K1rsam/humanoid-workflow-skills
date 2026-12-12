@@ -38,8 +38,11 @@ FEATURED_SCHEMA = "humanoid-text-handoff/v7"
 SCENE_SCHEMA = "humanoid-text-handoff/v8"
 CUT_REVIEW_SCHEMA = "humanoid-text-handoff/v9"
 IDENTITY_SCHEMA = "humanoid-text-handoff/v10"
-SCHEMA = "humanoid-text-handoff/v11"
-IDENTITY_SCHEMAS = (IDENTITY_SCHEMA, SCHEMA)
+ROUTING_SCHEMA = "humanoid-text-handoff/v11"
+SCHEMA = "humanoid-text-handoff/v12"
+ISSUE_SCHEMA = SCHEMA
+ROUTING_SCHEMAS = (ROUTING_SCHEMA, SCHEMA)
+IDENTITY_SCHEMAS = (IDENTITY_SCHEMA, *ROUTING_SCHEMAS)
 CUT_REVIEW_SCHEMAS = (CUT_REVIEW_SCHEMA, *IDENTITY_SCHEMAS)
 SCENE_SCHEMAS = (SCENE_SCHEMA, *CUT_REVIEW_SCHEMAS)
 FEATURED_SCHEMAS = (FEATURED_SCHEMA, *SCENE_SCHEMAS)
@@ -59,6 +62,7 @@ PRODUCTION_OPTIONS = (
     "image_route", "image_aesthetic_profile", "aesthetic_direction", "reference_purpose",
     "reuse_scope", "reference_assets", "image_settings", "effective_card_cap", "source_sha256",
     "director_container_ceiling_seconds", "episodes", "dialogue_cps", "dialogue_cps_range", "featured_casting",
+    "handoff_version", "pilot", "no_lead_reason",
 )
 QUEUE_FIELDS = ("state_reason", "bundle_ok", "bundle_reason", "asset_kind", "board_layout", "age_stage", "story_character_id",
                 "sub_type", "identity_id", "originalName", "role_tier", "reference_assets", "design_constraints", "review_focus")
@@ -165,7 +169,7 @@ def check_external_refs(config, queue):
 
 
 def checked_reviews(records, parts, md_hash, src_hash, cast=None, *, direction_text=None, schema=SCHEMA,
-                    inspections=None, original=None, issuing=False):
+                    inspections=None, original=None, issuing=False, queue=None):
     direction = None
     if direction_text is not None:
         if schema in EXTENDED_SCHEMAS:
@@ -204,14 +208,15 @@ def checked_reviews(records, parts, md_hash, src_hash, cast=None, *, direction_t
         clean.append(signed)
     require(covered == parts.keys(), f"缺少独审集数 {sorted(parts.keys()-covered)}")
     if schema in CUT_REVIEW_SCHEMAS:
-        attach_cut_evidence(records, clean, direction_text, src_hash, original=original, issuing=issuing)
+        attach_cut_evidence(records, clean, direction_text, src_hash, original=original, issuing=issuing,
+                            v12=(schema == SCHEMA), queue=queue)
     return clean
 
 
 def lock_config(director, choices, source_hash, parts):
     require(director.get("locked") is True, "需要实际已确认的导演配置 locked=true")
     merged = {**director, **choices}
-    for key in ("model", "layout_workflow", "aspect_ratio", "featured_casting"):
+    for key in ("model", "layout_workflow", "aspect_ratio", "featured_casting", "pilot", "handoff_version"):
         if key in choices and key in director:
             require(choices[key] == director[key], f"开工选项与导演配置冲突 {key}")
     config = {k: merged[k] for k in PRODUCTION_OPTIONS if k in merged}
@@ -239,6 +244,28 @@ def lock_config(director, choices, source_hash, parts):
     require(config["image_aesthetic_profile"] in ("period_idol", "project"), "图片审美配置无效")
     config.setdefault("reuse_scope", "优先复用符合本次选项的已审资产")
     return config
+
+
+def issue_config(director, choices, source_hash, parts):
+    config = lock_config(director, choices, source_hash, parts)
+    if ISSUE_SCHEMA == SCHEMA:
+        require(config.get("handoff_version", 12) == 12, "新版冻结须按 V12 升级工作稿。已有包直接 verify。")
+        config["handoff_version"] = 12
+    return config
+
+
+def validate_production(config, queue, cast):
+    """The alternative is also a production request, even if A is eventually chosen."""
+    from casting_pilot import validate_plan, alternate_queue
+    from featured_casting import validate_casting_v12
+    require(config.get("handoff_version") == 12, "V12 缺少版本标识")
+    validate_casting_v12(config, queue, cast)
+    validate_plan(queue, config)
+    if (config.get("pilot") or {}).get("samples"):
+        alternate = alternate_queue(queue, config)
+        check_external_refs(config, alternate)
+        check_prompt_batch(alternate, config)
+        validate_casting_v12(config, alternate, cast)
 
 
 def collect_usage(parts):
@@ -462,11 +489,11 @@ def check_files(folder, expected_hash=None, *, allow_legacy=False, original=None
     if not legacy:
         validate_cast_coverage(cast, storyboard, checked_queue, src["sha256"],
                                check_parent_identities=info["schema"] in IDENTITY_SCHEMAS,
-                               strict_parents=info["schema"] == SCHEMA)
+                               strict_parents=info["schema"] in ROUTING_SCHEMAS)
         if info["schema"] in IDENTITY_SCHEMAS:
             check_all_identity_masters(checked_queue)
         if info["schema"] in ACTION_SCHEMAS:
-            validate_action_bindings(cast, storyboard, checked_queue)
+            validate_action_bindings(cast, storyboard, checked_queue, v260=info["schema"] == SCHEMA)
     if info["schema"] in FEATURED_SCHEMAS:
         validate_featured_casting(config, checked_queue, cast)
     check_external_refs(config, queue)
@@ -479,7 +506,7 @@ def check_files(folder, expected_hash=None, *, allow_legacy=False, original=None
                    allow_repeated_scenes=(info["schema"] in SCENE_SCHEMAS or original is not None))
     reviews = checked_reviews(info["reviews"], parts, files[MD], src["sha256"], cast,
                     direction_text=storyboard if info["schema"] in ACTION_SCHEMAS else None,
-                    schema=info["schema"], original=original)
+                    schema=info["schema"], original=original, queue=checked_queue)
     assets, pm, ix = describe(queue)
     require(info["assets"]==assets and pm==(folder/PROMPTS).read_bytes() and ix==(folder/INDEX).read_bytes(),
             "队列、三库提示词、索引或清单不一致")
@@ -492,7 +519,7 @@ def check_files(folder, expected_hash=None, *, allow_legacy=False, original=None
         checks["source_asset_bindings"] = "PASS"
     if not (legacy or needs_design):
         check_prompt_batch(checked_queue, config, current_casting=info["schema"] in FEATURED_SCHEMAS,
-                           check_dependencies=info["schema"] == SCHEMA)
+                           check_dependencies=info["schema"] in ROUTING_SCHEMAS)
     if info["schema"] in SHOT_SCHEMAS:
         checks["asset_plan_review"] = "PASS"
         require(isinstance(info.get("asset_plan_review"), list), "缺资产预审记录")
@@ -501,8 +528,13 @@ def check_files(folder, expected_hash=None, *, allow_legacy=False, original=None
             v5_asset_plan.validate_asset_plan_review(asset_plan, info["asset_plan_review"])
         else:
             asset_plan = prompts.review_asset_plan(checked_queue, config, storyboard, cast=cast,
-                                                   v240=(info["schema"] in IDENTITY_SCHEMAS))
+                                                   v240=(info["schema"] in IDENTITY_SCHEMAS), v260=info["schema"] == SCHEMA)
             prompts.validate_asset_plan_review(asset_plan, info["asset_plan_review"])
+    if info["schema"] == SCHEMA:
+        validate_production(config, checked_queue, cast)
+        checks.update(casting_design="PASS", pilot_plan="PASS", episode_reviews="PASS")
+    else:
+        require(config.get("handoff_version") != 12 and "pilot" not in config, "V12 工作稿不能降级接续")
     require(info["checks"] == checks,
             "文字验收未完成")
     state = "LEGACY_CAST_UNVERIFIED" if legacy else "LEGACY_DESIGN_UNVERIFIED" if needs_design else "TEXT_READY"
@@ -512,6 +544,10 @@ def check_files(folder, expected_hash=None, *, allow_legacy=False, original=None
     if info["schema"] in CUT_REVIEW_SCHEMAS:
         receipt["batch_cut_review"] = {"verified_batches": len(reviews), "roles": "DECLARED_SEPARATE",
                                        "source": "VERIFIED_FROM_ORIGINAL" if original is not None else "CHECKED_AT_FREEZE"}
+    if info["schema"] == SCHEMA:
+        receipt["pilot"] = {"planned": len((config.get("pilot") or {}).get("samples", [])),
+                            "status": "PLAN_VERIFIED_NOT_APPROVAL"}
+        receipt["batch_cut_review"]["verified_episodes"] = len(parts)
     if info["schema"] == DESIGN_SCHEMA:
         receipt["source_asset_review"] = "NOT_RECORDED_IN_V3"
     if info["schema"] in SHOT_SCHEMAS:
@@ -527,6 +563,8 @@ def check_files(folder, expected_hash=None, *, allow_legacy=False, original=None
                                         "open_groups": 0}
     else:
         receipt["asset_plan_review"] = "NOT_RECORDED_UNDER_V5"
+    if info["schema"] == SCHEMA:
+        receipt["prop_economy"] = asset_plan["prop_economy"]["summary"]
     receipt["extended_review"] = "VERIFIED_UNDER_V6" if info["schema"] in EXTENDED_SCHEMAS else "NOT_RECORDED_UNDER_V6"
     return receipt
 
@@ -557,11 +595,11 @@ def preview_asset_plan(args):
     text = args.storyboard.read_text(encoding="utf-8-sig")
     parts = episode_parts(text)
     cast = load(args.cast_coverage or args.config.with_name("cast_coverage.json"))
-    config = lock_config(load(args.config), load(args.choices) if args.choices else {},
+    config = issue_config(load(args.config), load(args.choices) if args.choices else {},
                          digest(args.source.read_bytes()), parts)
     queue = working_queue(args, parts, cast)
     validate_featured_casting(config, queue, cast)
-    return prompts.review_asset_plan(queue, config, text, cast=cast)
+    return prompts.review_asset_plan(queue, config, text, cast=cast, v260=ISSUE_SCHEMA == SCHEMA)
 
 
 def build(args, folder):
@@ -569,16 +607,18 @@ def build(args, folder):
     source_hash=digest(args.source.read_bytes())
     text=body.decode("utf-8-sig")
     parts=episode_parts(text)
-    config=lock_config(load(args.config),load(args.choices) if args.choices else {},source_hash,parts)
+    config=issue_config(load(args.config),load(args.choices) if args.choices else {},source_hash,parts)
     scope = episodes(config["episodes"])
     witness = build_source_scene_order(args.source, source_hash, scope)
     verify_scene_order(witness, text, source_hash, scope)
     cast_path = getattr(args, "cast_coverage", None) or args.config.with_name("cast_coverage.json")
     require(cast_path.is_file(), "缺少导演按原稿登记的 state/cast_coverage.json；先补查出镜人物，再冻结文字包。")
     cast = load(cast_path)
+    queue = working_queue(args, parts, cast)
     inspections = quality.inspect_review_sources(text)
     reviews=checked_reviews([load(p) for p in args.review],parts,digest(body),source_hash,cast,
-                            direction_text=text, inspections=inspections, original=args.source, issuing=True)
+                            direction_text=text, inspections=inspections, original=args.source, issuing=True,
+                            schema=ISSUE_SCHEMA, queue=queue)
     layout.validate_source(text, allow_repeated_scenes=True)
     lines,fragments=layout.source_fragments(text)
     for seg in fragments:
@@ -597,11 +637,11 @@ def build(args, folder):
         payload[PLAN]=packed(plan)
     else:
         require(config["layout_workflow"]=="TEXT_ANCHOR", "已启用站位图，须提供导演完成的按需计划（可为零张）")
-    queue = working_queue(args, parts, cast)
     validate_cast_coverage(cast, text, queue, source_hash, source_path=args.source, check_parent_identities=True,
                            strict_parents=True)
     check_all_identity_masters(queue)
-    validate_action_bindings(cast, text, queue, source_path=args.source, source_sha256=source_hash)
+    validate_action_bindings(cast, text, queue, source_path=args.source, source_sha256=source_hash,
+                             v260=ISSUE_SCHEMA == SCHEMA)
     payload[CAST] = packed(cast)
     check_external_refs(config, queue)
     portable(config)
@@ -611,7 +651,9 @@ def build(args, folder):
     require(stats["mechanical_status"]=="PASS", "分镜文字审核失败 "+str(stats.get("doc_issues",[])[:4])+" "+str({k:v for k,v in stats.items() if k.endswith("_count") and v}))
     validate_featured_casting(config, queue, cast)
     check_prompt_batch(queue,config)
-    plan = prompts.review_asset_plan(queue, config, text, cast=cast)
+    if ISSUE_SCHEMA == SCHEMA:
+        validate_production(config, queue, cast)
+    plan = prompts.review_asset_plan(queue, config, text, cast=cast, v260=ISSUE_SCHEMA == SCHEMA)
     review_path = getattr(args, "asset_review", None)
     if review_path is None:
         default_review = args.config.with_name("asset_plan_review.json")
@@ -625,9 +667,11 @@ def build(args, folder):
             continue
         (folder/name).parent.mkdir(exist_ok=True)
         (folder/name).write_bytes(data)
-    info={"schema":SCHEMA,"state":"TEXT_READY","image_status":"PENDING","source":{"name":args.source.name,"sha256":source_hash},
+    info={"schema":ISSUE_SCHEMA,"state":"TEXT_READY","image_status":"PENDING","source":{"name":args.source.name,"sha256":source_hash},
           "checks":{"director":"PASS","prompts":"PASS","independent_review":"PASS","cast_coverage":"PASS","character_design":"PASS","source_asset_bindings":"PASS","asset_plan_review":"PASS"},"reviews":reviews,
           "source_scene_order":witness, "asset_plan_review":asset_choices, "assets":assets, "files":{name:digest(data) for name,data in payload.items()}}
+    if ISSUE_SCHEMA == SCHEMA:
+        info["checks"].update(casting_design="PASS", pilot_plan="PASS", episode_reviews="PASS")
     (folder/MANIFEST).write_bytes(packed(info))
     return check_files(folder)
 
@@ -784,6 +828,8 @@ def main(argv=None):
     verify=modes.add_parser("verify")
     verify.add_argument("folder",type=Path)
     verify.add_argument("--expect-sha256")
+    verify.add_argument("--inspect-legacy", action="store_true",
+                        help="只读查验 V1/V2 历史指纹，缺少出镜或设计证据时不放行生产")
     verify.add_argument("--original", type=Path, help="用同一份原剧本复验场序，并重验 V9 独审的原文摘句")
     scope=modes.add_parser("scope-hash",help="计算一批实际独审集数的分镜正文摘要")
     scope.add_argument("storyboard",type=Path)
@@ -807,7 +853,7 @@ def main(argv=None):
         elif args.mode=="freeze":
             result=freeze(args)
         else:
-            result=check_files(args.folder.absolute(),args.expect_sha256,original=args.original)
+            result=check_files(args.folder.absolute(),args.expect_sha256,original=args.original,allow_legacy=args.inspect_legacy)
     except AwaitingIndependentReview as err:
         print(json.dumps({"status": "CANDIDATE_AWAITING_INDEPENDENT_REVIEW", "error": str(err)}, ensure_ascii=False),
               file=sys.stderr)

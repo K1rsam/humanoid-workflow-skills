@@ -1,8 +1,16 @@
 # 版本记录
 
+本次公开安装包包含 490 个文件。[下载全量 SHA-256 清单](https://github.com/K1rsam/humanoid-workflow-skills/releases/download/v2.6.0/humanoid-skills-v2.6.0.sha256)。含本机参考原图的安装包使用随包提供的独立清单。
+
+## 2.6.0 项目版 · 2026-12-12
+
+导演 2.39.0、生图 2.12.0、文字交接 V12。全组人物按精品剧选角与造型设计，首批两位核心人物各给 A/B，用户看样后再扩批。逐集独审先单读实际片段，后核原稿与接缝。普通物件可随镜交代，单镜道具逐项复核。正式采用核对母图、有效请求、实际图与五项审阅证据。
+
+[新剧使用说明](production-v12.md) · 项目版全量文件指纹见 [V2.6.0 公开版 SHA-256 清单](https://github.com/K1rsam/humanoid-workflow-skills/releases/download/v2.6.0/humanoid-skills-v2.6.0.sha256)。旧版在制项目沿原签发合同接续。
+
 ## 2.5.0 项目版 · 2026-12-11
 
-导演 2.38.0、生图 2.11.0、新签发文字包 V11。沿用项目内三个技能，发布检查只提示可用更新。公开版 462 个文件的 SHA-256 清单见 [V2.5.0 发布页](https://github.com/K1rsam/humanoid-workflow-skills/releases/tag/v2.5.0)。本机含可选原图的版本使用随包提供的独立清单。
+导演 2.38.0、生图 2.11.0、新签发文字包 V11。沿用项目内三个技能，发布检查只提示可用更新。全量文件指纹见 [V2.5.0 公开版 SHA-256 清单](https://github.com/K1rsam/humanoid-workflow-skills/releases/download/v2.5.0/humanoid-skills-v2.5.0.sha256)。
 
 本轮参照 `image_audit_and_optimization_report.md`、`3D漫人物`、`3D漫场景道具`、`series-storyboard-director-v3` 和 `storyboard-gemini-polish`。报告中的 9 部剧、565 条退稿和 25 张透明通道样本来自参考工程。按其中的失败案例调整以下环节。
 

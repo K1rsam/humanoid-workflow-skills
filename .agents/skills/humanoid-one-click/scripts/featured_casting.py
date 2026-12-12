@@ -257,3 +257,78 @@ def validate_featured_casting(config, queue, cast):
         if selected_ages and bounds and any(lo <= bounds[1] and bounds[0] <= hi for lo, hi in selected_ages):
             require(decisions_by_ref.get(ref) == SELECTED, f"{ref} 同人同龄换装须继承预审体态并列入选定 CH 状态")
     check_body_masters(singles, decisions_by_ref)
+
+
+def validate_casting_v12(config, queue, cast=None):
+    """Validate casting for every human role independently of the selected figure profile.
+
+    Only a complete queue is valid here. A selected B variant must be evaluated with its
+    dependent outfit rows as a single coherent proposal before any jobs are sent.
+    """
+    from asset_plan_review import LEAD, source_clues
+    from check_base_image_prompts import CASTING_TIERS, design_key
+    from image_craft import compile_prompt
+
+    people = {p["id"]: p for p in (cast or {}).get("identities", [])}
+    explicit_leads = source_clues(cast or {})[2]
+    groups = defaultdict(dict)
+    identities, tiers, faces = {}, {}, {}
+    external = {entry["id"] for entry in config.get("reference_assets") or []}
+    for row in queue:
+        ref = row["reference"]
+        if not ref.endswith("CH"):
+            continue
+        kind, layout = row.get("asset_kind"), row.get("board_layout")
+        if layout in {"animal", "group", "group_board", "group_reference", "extras"}:
+            require(kind in ({"animal"} if layout == "animal" else {"group", "extras"}),
+                    f"{ref} 明确登记 asset_kind，动物用 animal，群演用 extras 或 group")
+        if not is_single_character(ref, kind=kind, board_layout=layout):
+            require(layout != "five_view" and "casting_design" not in row,
+                    f"{ref} 群演或动物不得套用个人五视图")
+            continue
+        compile_prompt(row, medium=config["asset_medium"])
+        require("casting_design" in row, f"{ref} CASTING_DESIGN_REQUIRED V12 缺逐人设计")
+        person, face = row["story_character_id"], row["identity_id"]
+        require(not people or person in people, f"{ref} 出镜台账中没有该人物")
+        require(set(row.get("reference_assets") or []) <= external, f"{ref} 未登记实际入模参考")
+        tier = row["role_tier"]
+        registered = people.get(person, {}).get("role_tier")
+        if registered in CASTING_TIERS:
+            require(tier == registered, f"{ref} CASTING_TIER_CONFLICT 选角层级与出镜台账冲突")
+        if person in explicit_leads or LEAD.fullmatch(str(registered or "")):
+            require(tier in {"lead", "main"}, f"{ref} CASTING_TIER_CONFLICT 原文主角不能降成配角")
+        require(tiers.setdefault(person, tier) == tier, f"{ref} CASTING_TIER_CONFLICT 同人层级漂移")
+        require(identities.setdefault(face, person) == person, f"{ref} 身份被另一人物占用")
+        age = age_bounds(row.get("age")) or str(row.get("age_stage") or "unknown").strip().lower()
+        require(faces.setdefault((person, age), face) == face,
+                f"{ref} CASTING_IDENTITY_SPLIT 同一人同龄不得按衣装拆成不同身份")
+        groups[person, face, age][ref] = row
+    if groups:
+        require(any(t in {"lead", "main"} for t in tiers.values()) or substantive(config.get("no_lead_reason")),
+                "CASTING_NO_LEAD 须标明本剧核心人物，纯配角范围在 no_lead_reason 说明")
+
+    duplicate = {}
+    for (person, _, _), states in groups.items():
+        roots = [r for r in states.values() if states.keys().isdisjoint(r.get("depends_on", []))]
+        require(len(roots) == 1, f"{person} CASTING_MASTER 同人同龄须共用唯一母图")
+        master = roots[0]
+        hair_by_version, version_by_hair = {}, {}
+        for ref, row in states.items():
+            design = row["casting_design"]
+            if row is not master:
+                require(states.keys() & set(row.get("depends_on", [])) == {master["reference"]},
+                        f"{ref} CASTING_MASTER 换装必须直接引用唯一同龄母图")
+            face = design_key(design["casting"])
+            require(face == design_key(master["casting_design"]["casting"]),
+                    f"{ref} CASTING_FACE_DRIFT 同人同龄的稳定骨相与五官设计发生漂移")
+            signature = (face, design_key(design["contrast"]))
+            require(duplicate.setdefault(signature, person) == person,
+                    f"{ref} CASTING_DUPLICATE_FACE 不同人物复用了相同的选角与对照说明")
+            version, hair = row["hair_version"], design_key(design["hair"])
+            require(hair_by_version.setdefault(version, hair) == hair,
+                    f"{ref} HAIR_VERSION_DRIFT 发型变化须建版，暂时干湿状态写入 change")
+            require(version_by_hair.setdefault(hair, version) == version,
+                    f"{ref} HAIR_VERSION_DUPLICATE 相同发型按衣装重建了版次")
+            if version != master["hair_version"]:
+                require(substantive(row.get("hair_change_reason")),
+                        f"{ref} HAIR_CHANGE_REASON 须登记造型改变与剧情依据")

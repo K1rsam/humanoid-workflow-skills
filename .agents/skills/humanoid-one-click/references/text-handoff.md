@@ -18,29 +18,39 @@ python -X utf8 $h freeze --source $original --storyboard $lockedMD --batch $batc
 - 人物每个状态写原文允许的 `age` 或 `age_stage`，包括跨年、童年回忆和未写明年龄的情况。保留 `identity_id` 与 `story_character_id`。同人同龄且经导演核准的换装可沿用母版身份与体态决定；若年龄仅见于母版，须用 `same_age_as` 指向已登记的本人同龄母版。同一剧情人物经过多年可另立脸的身份。只作图像依赖的另一人物不能传递这些字段。
 - 导演给明确选定的角色状态写 `figure_profile=adult_glamour_female` 和 `figure_profile_reason`，实际送模衣装及体态对应当次审美；其余走 `general`。同一个人有多个出镜造型时，每个状态登记 `wardrobe_occasion` 及可在实际提示词中找到的 `wardrobe_signature`。不同场合确需穿同一套，由导演写有剧情依据的 `wardrobe_continuity_reason`；年龄、身份、劳动或落难情境仍优先。
 - 冻结或离线接收指出缺项、冲突或 `issues` 后，执行者按资产键交回导演 03，在该角色状态记录与实际批次里同步局修，重新执行 18、冻结与接收复检。已签包按下文旧包散列更换。只有 `PASS` 的同版批次进入制图；无需为这种已授权返修再次询问用户。
-- 每个 `--review` 是已完成独审的结果，字段 `status: "PASS"`、`source_sha256`、`storyboard_sha256`、覆盖同一批角色证据的 `cast_sha256`、完整集号数组 `episodes` 和未解决硬伤 `findings: []`。单份覆盖全稿时使用实际文件 SHA-256。分批独审按每个审阅批次重复传入 `--review`，由 `python -X utf8 $h scope-hash $lockedMD 6-10 --cast-coverage $cast` 计算本批正文和人物证据摘要。独审先从原稿查漏，复核哪些人确实出镜和哪些只在声音、台词中出现，再将这两个值记入回执。修复后只重审受影响批次/接缝再签摘要。既有 review.json 的源、稿、集数、硬伤修闭证据由导演核准后映射到这些字段；计算摘要本身不构成审阅。制作台账保留完整审阅记录。
+- 每个 `--review` 是已完成独审的结果，字段 `status: "PASS"`、`source_sha256`、`storyboard_sha256`、覆盖同一批角色证据的 `cast_sha256`、完整集号数组 `episodes` 和未解决硬伤 `findings: []`。单份覆盖全稿时使用实际文件 SHA-256。分批独审按每个审阅批次重复传入 `--review`，由 `python -X utf8 $h scope-hash $lockedMD 6-10 --cast-coverage $cast` 计算本批正文和人物证据摘要。独审逐集单读成片正文，再回正本复核哪些人确实出镜和哪些只在声音、台词中出现，将这两个值记入回执。修复后只重审受影响批次/接缝再签摘要。既有 review.json 的源、稿、集数、硬伤修闭证据由导演核准后映射到这些字段；计算摘要本身不构成审阅。制作台账保留完整审阅记录。
 - `TEXT_ANCHOR` 用文字站位。已选 `MD_FIRST_DEMAND_BASED` 时加 `--layout-plan $textPlan`，采用现有导演布局计划字段：各 `layouts[]` 用 `PENDING`、真实开镜线稿 `prompt` 和 `depends_on`（本集实际基础键）。所有片段无需图时可用零张的按需决定。冻结包不绑定任何真实站位文件。
 - 成功回执提供包清单 SHA-256。包中只有三份 MD、`handoff.json` 和供生图接收的 `state/`。完整包整体移动，三份 MD 可单独供人阅读。相同输入重复冻结可复用。局修后重新冻结到同一 `--output`，追加 `--replace-sha256 <当前包回执的散列>`。脚本验证原包与新包后切换；已知上一版在提交后回收，中断重试自动恢复。图片阶段在自己的检查点记录实际消费的包哈希，修订到达时只失效变化项及其依赖。
 
 ### 逐镜独审与定向返修
 
-V9 的独审记录在现有每批 `review.json` 内增加下列两项。按实际交接的批次各交一份，换过主创或整编的批次各自签收。主创、整编、独审用派工记录里的实际会话、工作进程或人员标识。同一执行者在各批沿用同一标识。用模型执行时填可追到派工记录的会话或运行标识，例如 `gemini/job-31`。只完成自检时写 `status=SELF_REVIEW`，保留工作稿，由主控沿已授权分工交给独立人员读稿。冻结回执会标明 `CANDIDATE_AWAITING_INDEPENDENT_REVIEW`。写过本轮任何一批主创的人员不担任这一轮的独审；整编人员可审自己没有改写的批。主控优先用当前宿主已授权的独立子任务或审稿执行者，提供同批正本、素材和定稿。可以沿用同一模型。在现有任务内派工、收回意见并定点返修，沿用开工选择。程序核对登记的主体和冲突，派工来源由主控核实。
+V12 在同一批 `review.json` 中保留实际派工标识，新增 `episode_reviews` 逐集签收。使用[逐集单读与展开](../../ai-director-workflow/references/text_batch_evidence.md)得到逐集摘要和待填行，填写后并入原批回执。下例只展示新增部分，摘要由程序提供。
 
 ```json
 {
-  "participants": {"author": "job-17", "finisher": "job-22", "reviewer": "job-31"},
-  "cut_evidence": {
-    "scene": "2-1", "segment": 2, "shot": 3, "source_line": 47,
-    "source_quote": "门外第二声敲响，阿宁才拔出钥匙。",
-    "shot_quote": "第二声敲门落下，阿宁才将钥匙拔出来",
-    "judgment": "第二声落下时钥匙还在锁孔里，观众能听出是哪一声让阿宁收手。"
-  }
+  "participants": {"author": "job-17", "finisher": "job-17", "reviewer": "job-31"},
+  "episode_reviews": [{
+    "episode": 2,
+    "body_sha256": "<本集实际正文和引用依赖摘要>",
+    "first_read": "第一次敲门时阿宁仍握着钥匙，第二声才拔出来。",
+    "issues": [],
+    "cut_evidence": {
+      "scene": "2-1", "occurrence": 1, "segment": 2, "shot": 3, "source_line": 47,
+      "source_quote": "门外第二声敲响，阿宁才拔出钥匙。",
+      "shot_quote": "第二声敲门落下，阿宁才将钥匙拔出来",
+      "judgment": "第二声落下时钥匙还在锁孔里，观众能听出是哪一声让阿宁收手。"
+    }
+  }]
 }
 ```
 
-独审通读本批后，挑一处真实看过的发现、问答、动作、声响或接戏。原文摘句取本场的动作或台词，行号用开稿源索引的提取行。镜文摘句取指定场、片、镜的实际正文，可略去资产标签。写一句让下一位导演听得出或看得见的判断。普通戏可以选一个很短的应答；同批只留一处样例，发现的其他硬伤照常返修。签发时脚本用正本核摘句，随回执保存短摘和原文指纹。离线接收能核对已签摘录及当镜正文；提供 `--original` 可重新检索源行。收据里的 `batch_cut_review` 统计具备这一证据的批数。
+同一执行者全剧沿用同一派工标识。主创负责连续集段、整编和定点返修，独审必须由本轮未担任主创的实际执行者完成。换岗分批签收。只有自检时保留 `status=SELF_REVIEW`，交主控派独审。程序核对身份冲突与版本，主控核实真实分工和读稿先后。
 
-独审先读正本和本批实际分镜。传入完整定稿，按本批集数取所负责的候选。跨场前缀和整剧演法的发生频率在全稿上计算。 分集报告显示代表镜属于本批的待签组。跨集前缀组由代表镜所在批读该组涉及地点；跨批改动改变组编号时，再签受影响的代表项。
+独审先逐集读各片的实际正文及所用图，写清第一眼看到的动作、听到的声响或存疑之处。再核正本、上文和首末镜。每集择一个涉及剧情的切点，原文摘句用源索引行号，镜文摘句可略去资产标签。原场号在同集多次出现时，`occurrence` 按物理出现次序从 1 起算。修过的问题逐条在 `issues` 保留 `id/finding/fix/resolution`，分别记录编号、原问题、原作者的修改和独审的复核意见。无问题时填空数组。局修改稿只重读受影响的集、依赖和接缝，整批换签当前摘要。
+
+签发时核对正本摘句，离线接收重放成片正文、逐集摘要与原文指纹，有 `--original` 时重查源行。V9–V11 已签回执仍按原有批级 `cut_evidence` 验证。V12 导出时须保持前缀、站位、声画、镜序、时窗和引用不变，按冻结的方案投影已审站位图与规范格式。
+
+展开后再看检查报告。传入完整定稿，按本批集数取所负责的候选。跨场前缀和整剧演法的发生频率在全稿上计算。 分集报告显示代表镜属于本批的待签组。跨集前缀组由代表镜所在批读该组涉及地点；跨批改动改变组编号时，再签受影响的代表项。
 
 ```powershell
 python -X utf8 $quality $lockedMD --review-details --episodes 6-10
@@ -63,13 +73,13 @@ python -X utf8 $quality $lockedMD --review-details --episodes 6-10
 
 ## 接收与回执
 
-新冻结和重新签发使用 V11。在 V10 的身份核对、逐批独审和声画检查上，保留 `originalName`、`sub_type` 和直接依赖，复核同名异人、漏挂和错挂的母版、引用旁路、循环及场道送模冲突。已签发 V4–V10 按原版本验读。实际生成时按[当前出图规则](../../gpt-image25-asset-workflow/references/image-routing.md)核验参考。V8 起保留签发时的源场序核验。冻结时脚本直接读取 `--source`，将原稿编号与分镜中实际出现的场头依次核对。原稿未标场号的集只核分镜编号结构，回执的 `source_scene_order.unnumbered_episodes` 列出这些集。转场、回忆切回、同场增加片段或使用多个场景资产，都沿用来源场号。每场可列多个场景键。修改场序时先核正本，再局修分镜、镜号依赖及独审记录。
+新冻结和重新签发使用 [V12](production-v12.md)，补齐逐集首读、全组造型、首批 A/B 和单镜道具必要性证据。在 V10 的身份核对、逐批独审和声画检查上，保留 `originalName`、`sub_type` 和直接依赖，复核同名异人、漏挂和错挂的母版、引用旁路、循环及场道送模冲突。已签发 V4–V11 按原版本验读。实际生成时按[当前出图规则](../../gpt-image25-asset-workflow/references/image-routing.md)核验参考。V8 起保留签发时的源场序核验。冻结时脚本直接读取 `--source`，将原稿编号与分镜中实际出现的场头依次核对。原稿未标场号的集只核分镜编号结构，回执的 `source_scene_order.unnumbered_episodes` 列出这些集。转场、回忆切回、同场增加片段或使用多个场景资产，都沿用来源场号。每场可列多个场景键。修改场序时先核正本，再局修分镜、镜号依赖及独审记录。
 
 跨机接收用原回执 `verify $textPack --expect-sha256 $receiptSha`，脚本用包内冻结的原稿场序复核。V4–V7 按原合同验收并显示 `source_scene_order=NOT_RECORDED_UNDER_V8`。已有正本时可追加 `--original $original` 对任一版本实核，匹配原哈希后比对具体场序。V7 保留重点选角及送模检查。V6 保留当时的选角和送模检查，按原回执接收。V5 沿其签发时的对白、时空和资产候选及签收规则复验，收到原散列可继续制图。V6 的额外观察在回执的 `extended_review` 标为 `VERIFIED_UNDER_V6`，旧版显示 `NOT_RECORDED_UNDER_V6`。成功回执的 `shot_review` 分列本次成稿的候选组数 `candidate_groups`、人工已签保留数 `signed_retained`、未决组数 `open_groups` 和规则直接确认的硬错数 `observed_hard_errors`。这一组数只描述本次成稿与已签记录；不能据此推算全剧创作质量或累计返修数量。既有 V4 包按签发版本复核，回执显示 `shot_review=NOT_RECORDED_UNDER_V5`。正在用旧回执制图的项目可继续；确需改编已签文字时，凭原包散列审核后按当前版签发。
 
 V4 复用同一份 `state/cast_coverage.json` 保存[源动作到镜头的用图](../../ai-director-workflow/references/source-actions.md#从源动作核对当镜用图)。新冻结和旧稿返修按原剧本核验实际动作、场头、镜内绑定与集数，再用同批独审摘要签发。V3 包按旧回执验读，核验输出标注该版未记录这项检查。
 
-V2 文字包包含三份可读 MD，人物核对资料保存在包内的 `state/cast_coverage.json`。V1 包的旧回执仍可用于有据替换原包及事务恢复。接续旧包制图时从正本补查人物，运行 `freeze` 并用原回执的 `--replace-sha256` 原位升级，有效的已审图按身份和哈希复用。
+V2 文字包包含三份可读 MD，人物核对资料保存在包内的 `state/cast_coverage.json`。旧包缺少出镜或设计证据时，使用 `verify $textPack --inspect-legacy` 只读核对指纹及仍可验证的记录。回执若为 `LEGACY_CAST_UNVERIFIED` 或 `LEGACY_DESIGN_UNVERIFIED` 仅供回查。V1 包的旧回执仍可用于有据替换原包及事务恢复。接续旧包制图时从正本补查人物，运行 `freeze` 并用原回执的 `--replace-sha256` 原位升级，有效的已审图按身份和哈希复用。
 
 ```powershell
 python -X utf8 $h verify $textPack --expect-sha256 $receiptHash
@@ -101,7 +111,7 @@ python -X utf8 $h verify $textPack --expect-sha256 $receiptHash
 ```
 
 - `age_origin=script` 用角色本人的原作年龄。`casting` 在故事角色已明确成年的基础上记录预审选择的演出年龄或范围，同人换装按该决定在每个 CH 的 `age` 写入确认值。源行没有直接年龄用语时，仅在开工确有明确角色成年设定后可补 `adult_role_confirmation`，如“原剧预审明确林雯这个角色已成年”。认定的是故事角色在本时间线的年龄；不确定就选自然造型。演员年龄、恋爱线及职业不能替角色确认成年。
-- 对进入本次预审、因本人剧情需要保留自然体态的重点女性，登记 `references`、`figure_profile=general` 和具体理由。首集所有可辨认人物照常在导演台账与 CH 提示词设计；明确未成年的自然造型等可省略成年专项名单，在本人的队列保留适龄造型。全范围确无适用人选时，使用 `decisions=[]` 并写 `empty_reason`。导演承担该判断，沿用一次预审和已获授权，无需增加中途用户确认。
+- 对进入本次预审、因本人剧情需要保留自然体态的重点女性，登记 `references`、`figure_profile=general` 和具体理由。首集所有可辨认人物照常在导演台账与 CH 提示词设计；明确未成年的自然造型等可省略成年专项名单，在本人的队列保留适龄造型。全范围确无适用人选时，使用 `decisions=[]` 并写 `empty_reason`。导演承担该判断，沿用一次预审和已获授权，在开工时确认该项，制图首批另集中选样一次。
 - 预审清单与实际 CH 逐状态对账。**从 V2.4.0 起，不仅 `adult_glamour_female`，全剧所有同人同龄多状态角色（含 `general` 与男配）均须在 `depends_on` 追到唯一共同的锁脸母版 CH（推荐星型单跳直连母版），且纯母版 `story_character_id` 在 `freeze` 阶段即与 `cast_coverage.identities` 强一致对账**。已选身份的每个同龄换装具备可执行的正侧身形与该场的完整衣装提示词。冻结与接收两端均复核这份清单；直接接收已签 V4–V10 旧包时按原回执离线兼容验读。
 - 需要评估全剧或分季区间的精确总时长、`<5s` 片段、180–250 分钟季终候选集及本季实际所需生图资产数（含传递父图闭包与可延后到下一季的资产数）时，运行：
   `python -X utf8 $h scope-plan $textPackOrMD --episodes 1-138`

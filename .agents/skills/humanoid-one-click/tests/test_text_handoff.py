@@ -34,6 +34,8 @@ STORY = """**【标准化剧本】**
 
 class TestHandoff(unittest.TestCase):
     def setUp(self):
+        # Replay historical fixture issuance without weakening the V12 CLI.
+        self.enterContext(patch.object(handoff, "ISSUE_SCHEMA", handoff.ROUTING_SCHEMA))
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
@@ -331,7 +333,7 @@ class TestHandoff(unittest.TestCase):
                  reason="前缀已指明是柜外算盘声，听到才转头。")]
         self.file("review.json", self.review_data)
         receipt = handoff.freeze(self.args)
-        self.assertEqual(receipt["schema"], handoff.SCHEMA)
+        self.assertEqual(receipt["schema"], handoff.ROUTING_SCHEMA)
         self.assertEqual(receipt["shot_review"], dict(candidate_groups=1, signed_retained=1,
                                                        open_groups=0, observed_hard_errors=0))
         folder = self.args.output
@@ -355,7 +357,7 @@ class TestHandoff(unittest.TestCase):
 
     def test_v7_checks_preflight_offline_and_respects_older_v6_receipt(self):
         receipt = handoff.freeze(self.args)
-        self.assertEqual(receipt["schema"], handoff.SCHEMA)
+        self.assertEqual(receipt["schema"], handoff.ROUTING_SCHEMA)
         folder = self.args.output
         config_file = folder / handoff.CONFIG
         manifest_file = folder / handoff.MANIFEST
@@ -563,6 +565,9 @@ class TestHandoff(unittest.TestCase):
         (out/handoff.MANIFEST).write_bytes(handoff.packed(old))
         with self.assertRaisesRegex(ValueError,"旧文字包"):
             handoff.check_files(out)
+        with patch("builtins.print") as display:
+            self.assertEqual(handoff.main(["verify", str(out), "--inspect-legacy"]), 0)
+        self.assertIn("LEGACY_CAST_UNVERIFIED", display.call_args.args[0])
         self.args.replace_sha256=handoff.digest((out/handoff.MANIFEST).read_bytes())
         self.assertEqual(handoff.freeze(self.args)["state"],"TEXT_READY")
 

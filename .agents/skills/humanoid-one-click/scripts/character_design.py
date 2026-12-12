@@ -9,7 +9,8 @@ import re
 DESIGN_FIELDS = (
     "story_character_id", "identity_id", "age", "age_stage", "figure_profile",
     "figure_profile_reason", "wardrobe_occasion", "wardrobe_signature",
-    "wardrobe_continuity_reason", "same_age_as",
+    "wardrobe_continuity_reason", "same_age_as", "role_tier", "hair_version",
+    "casting_design", "hair_change_reason",
 )
 
 

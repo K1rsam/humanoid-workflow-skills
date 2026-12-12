@@ -5,6 +5,7 @@ import re
 
 from check_base_image_prompts import (
     LITERAL, _find_positive_hit, age_bounds, is_single_character, subject_evidence,
+    CASTING_FIELDS, validate_design_row,
 )
 
 
@@ -36,7 +37,7 @@ def is_panel(row: dict) -> bool:
 
 
 def _single(row):
-    if row.get("board_layout") in {"extras", "group", "group_board"}:
+    if row.get("board_layout") in {"extras", "group", "group_board", "animal"}:
         return False
     return is_single_character(row["reference"], kind=row.get("asset_kind"), board_layout=row.get("board_layout"))
 
@@ -44,6 +45,16 @@ def _single(row):
 def _child(row):
     stage = str(row.get("age_stage") or "").lower()
     return stage in {"infant", "baby", "toddler", "child", "儿童", "幼年", "童年", "婴儿", "幼儿"}
+
+
+def render_design(row):
+    """Produce the visible V12 design before signing. Never append observations, sources or peers."""
+    design = row["casting_design"]
+    parts = [design[key] for key in CASTING_FIELDS]
+    signature = row.get("wardrobe_signature")
+    if signature and not any(signature in part for part in parts):
+        parts.insert(3, signature)
+    return "".join(part.strip().rstrip("。") + "。" for part in parts)
 
 
 def _character(row, text):
@@ -61,7 +72,9 @@ def _character(row, text):
         rules.append("用面部软组织、颈部与手部的自然年龄感和站姿表现年岁，避免年轻面孔配白发。")
     if row.get("board_layout") == "five_view" or "五视" in text:
         rules.append("左三背身与右侧两张头像完整保留发顶，最高头饰上方各留约12%–15%净空。")
-    if re.search(r"单侧|单肩|斜挎|偏分|[左右](?:侧|肩|耳|手|腰|眉|脸|臂|腕)", text):
+    # A previously compiled board header names the right portrait column, not a one-sided accessory.
+    styling = text.replace("右侧两张头像", "") if "casting_design" in row else text
+    if re.search(r"单侧|单肩|斜挎|偏分|[左右](?:侧|肩|耳|手|腰|眉|脸|臂|腕)", styling):
         rules.append("配件始终在本人同一侧，原地转身180°后正背视图中的画面左右对调。")
     if any(parent.endswith("CH") for parent in row.get("depends_on") or []):
         if row.get("same_age_as"):
@@ -133,7 +146,18 @@ def compile_prompt(row: dict, *, medium: str, transparent: bool = False) -> str:
     elif kind == "opening_reference":
         rules = [MEDIUM[medium], "只保留开镜时在场的主体和状态，按已审布局核对位置。"]
     elif key.endswith("CH"):
+        if "casting_design" in row:
+            validate_design_row(row, medium=medium)
         rules = [MEDIUM[medium], *_character(row, text)]
+        if "casting_design" in row:
+            rules.append({
+                "live_action": "精品剧定妆照，正脸和斜侧脸保留自然肤质、眼神焦点及中间调，发丝与衣料纹理分开。",
+                "3d": "精品三维角色设定，眉弓与面颊体块清楚，发束转折与面料受光分层。",
+                "2d": "精品二维角色设定，五官和发束用简明线形概括，色块与轮廓清晰。",
+            }[medium])
+            rules.append("正侧脸口鼻清楚无遮挡，双手放松空置。")
+            if row.get("depends_on"):
+                rules.append("参考脸部时分开核对发区、衣领与肩线，发型、状态和衣装按本图设计。")
     elif key.endswith("SC"):
         rules = [MEDIUM[medium], *_scene(row, text)]
     else:

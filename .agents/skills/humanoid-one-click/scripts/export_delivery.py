@@ -13,7 +13,7 @@ from pathlib import Path
 
 SKILLS = Path(__file__).resolve().parents[2]
 IMAGE_TYPES = {
-    "character": "CH", "extras": "CH", "scene": "SC",
+    "character": "CH", "animal": "CH", "extras": "CH", "scene": "SC",
     "prop": "PR", "opening_reference": "SC",
 }
 IMAGE_REF_TYPES = set(IMAGE_TYPES.values())
@@ -325,7 +325,8 @@ def main() -> int:
     parser.add_argument("--expect-handoff-sha256", help="制图接收的文字包回执 SHA-256，正式导出沿用")
     parser.add_argument("--gate-waivers", type=Path, help="兼容旧文字阶段待办记录；成品核验须通过全部硬门禁")
     parser.add_argument("--facts", type=Path, help="已审实图外观表 visual_facts.json")
-    parser.add_argument("--receipts", type=Path, help="可选：核对实际生图执行回执（run-result.json 或目录），拦截衍生图误走纯 T2I")
+    parser.add_argument("--work-dir", type=Path, help="V12 试样与回执所在的 image-production 目录")
+    parser.add_argument("--receipts", type=Path, help="V12 须提供实际回执或使用工作目录的 receipts。旧版可选。核对实际生图执行回执（run-result.json 或目录），拦截衍生图误走纯 T2I")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--verify-only", action="store_true", help="在原路径核验绑定与审图证据，仅输出 JSON")
     mode.add_argument("--recover-only", action="store_true", help="只恢复中断的发布，只需 --output")
@@ -408,7 +409,23 @@ def main() -> int:
         sys.path.insert(0, str(SKILLS / "ai-director-workflow" / "scripts"))
         from cast_coverage import validate_cast_coverage
         import text_handoff as handoff
-        if packet and packet["schema"] in handoff.CUT_REVIEW_SCHEMAS:
+        v12 = bool(packet and packet["schema"] == handoff.SCHEMA)
+        if not v12 and (config.get("handoff_version") == 12 or manifest.get("review_protocol") == "humanoid-review/v12"
+                        or any("casting_design" in row for row in cast.queue)):
+            raise ValueError("V12 制图须从匹配的完整文字包导出，不能改用旧式裸稿绕开审图")
+        if v12:
+            from batch_review_evidence import check_rendered_episodes
+            from release_audit import reviewed_queue, audit_production, production_root
+            frozen = args.source.parent
+            if args.project_config and args.project_config.read_bytes() != (frozen / handoff.CONFIG).read_bytes():
+                raise ValueError("导出开工配置与 V12 冻结包不符")
+            if (frozen / handoff.PLAN).exists() != bool(args.layout_plan):
+                raise ValueError("V12 站位模式与文字包不符")
+            if manifest.get("text_handoff_sha256") != packet_sha:
+                raise ValueError("V12 采用清单须绑定本版文字包 SHA-256")
+            check_rendered_episodes(source.decode("utf-8-sig"), markdown, native_md,
+                                    frozen_plan=frozen / handoff.PLAN, source_bytes=source)
+        elif packet and packet["schema"] in handoff.CUT_REVIEW_SCHEMAS:
             from batch_review_evidence import rendered_shots
             reviewed = rendered_shots(source.decode("utf-8-sig"))
             if list(rendered_shots(markdown).items()) != list(reviewed.items()):
@@ -416,6 +433,11 @@ def main() -> int:
         coverage = validate_cast_coverage(cast.ledger, markdown, cast.queue, cast.source_sha256, source_path=cast.original,
                                           legacy_docx=packet is not None and packet["schema"] not in handoff.CUT_REVIEW_SCHEMAS)
         design_queue = cast.queue
+        if v12:
+            config = handoff.load(frozen / handoff.CONFIG)
+            work = production_root(args.manifest, args.receipts, args.work_dir)
+            args.receipts = args.receipts or work / "receipts"
+            design_queue = reviewed_queue(frozen, args.manifest, args.receipts, work)
         if packet_sha is None:
             uses = handoff.collect_usage(handoff.episode_parts(source.decode("utf-8-sig")))
             design_queue = handoff.queue_rows(cast.queue, records.load(cast.registry) if cast.registry else None,
@@ -424,13 +446,16 @@ def main() -> int:
         images = index_approved_images(manifest, args.manifest.parent, layout_report, records)
         cast_images = records.validate_cast_images(manifest, cast.ledger, design_queue, require_approved=True,
                                                  manifest_base=args.manifest.parent,
-                                                 current_casting=packet is None or packet["schema"] in handoff.FEATURED_SCHEMAS)
+                                                 current_casting=packet is None or packet["schema"] in handoff.FEATURED_SCHEMAS,
+                                                 strict_review=v12)
         receipt_audit = None
-        if args.receipts is not None:
+        if v12:
+            receipt_audit = audit_production(design_queue, config, args.manifest, args.receipts)
+        elif args.receipts is not None:
             submission_mod = load_skill_module("gpt-image25-asset-workflow/scripts/submission_checks.py")
             receipt_audit = submission_mod.verify_execution_receipts(
                 design_queue, args.receipts, require_all_derived=True,
-                manifest_path=args.manifest if packet and packet["schema"] == handoff.SCHEMA else None,
+                manifest_path=args.manifest if packet and packet["schema"] in handoff.ROUTING_SCHEMAS else None,
             )
         selected = collect_referenced_images(references, images)
         parent_only_retained = sorted(set(images) - set(references))

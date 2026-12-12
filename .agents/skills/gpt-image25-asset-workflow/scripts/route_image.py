@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 import sys
+import copy
 
 from check_base_image_prompts import REFERENCE
 from image_state import job_lock, save
@@ -85,13 +86,16 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
-def prepare(args):
-    queue = load(args.batch)
+def prepare(args, *, queue=None, config=None):
+    if queue is None or config is None:
+        from casting_pilot import read_inputs, route_context
+        queue, config = read_inputs(args)
+        if config.get("handoff_version") == 12:
+            queue, _ = route_context(args, queue, config)
     rows = unique_rows(queue, "reference", "导演队列")
     require(args.key in rows and REFERENCE.fullmatch(args.key), "需要完整的导演逻辑键，含 CH、SC 或 PR")
     row = rows[args.key]
-    config_path = args.config or args.batch.with_name("project_config.json")
-    config = load(config_path) if args.config or config_path.is_file() else {}
+    v12 = config.get("handoff_version") == 12
     medium = config.get("asset_medium", args.medium)
     require(medium in ("live_action", "3d", "2d"), "请从项目配置读取或用 --medium 指定媒介")
     require(not args.medium or medium == args.medium, "指定媒介与项目配置冲突")
@@ -115,15 +119,25 @@ def prepare(args):
         require(isinstance(purpose, str) and purpose.strip() and is_panel(row), "明确透明叠层用途后仅用于系统面板")
         require(route["route"] in ("seedream", "native"), "选用支持透明面板的路线")
 
+    if v12:
+        require(transparent == bool(is_panel(row) and (settings.get("panel_transparency_purpose") or "").strip()),
+                "V12 的透明用途须先写入项目配置并按同一配置提交")
     if args.pair_q:
         require(not args.reference, "Q 条只引用本人的已采用状态图")
         prompt = q_strip_prompt(row)
         references = [approved_board(row, args.manifest)]
+        if v12:
+            from validate_records import validate_reviewed_parent
+            validate_reviewed_parent(load(args.manifest), args.manifest.parent, row)
         parents = {args.key: file_digest(references[0])}
         warnings = []
     else:
         prompt = compile_prompt(row, medium=medium, transparent=transparent)
         parents_files = approved_parent_paths(queue, args.key, args.manifest)
+        if v12 and parents_files and not row.get("casting_design"):
+            from validate_records import validate_reviewed_parent
+            for dep in row["depends_on"]:
+                validate_reviewed_parent(load(args.manifest), args.manifest.parent, rows[dep])
         references = list(dict.fromkeys(p.resolve(strict=True) for p in [*parents_files, *args.reference]))
         for path in args.reference:
             verify_file({"path": str(path.resolve()), "sha256": file_digest(path)}, Path.cwd(), image=True)
@@ -144,12 +158,21 @@ def prepare(args):
         for ref in row["reference_assets"]:
             require(ref in registered and registered[ref]["sha256"] in hashes,
                     f"未传入已登记的参考图 {ref}，请用 --reference 指定匹配文件")
+    if v12 and not args.pair_q:
+        expected = set(parents.values())
+        if row.get("reference_assets"):
+            expected.update(registered[ref]["sha256"] for ref in row["reference_assets"])
+        require(set(hashes) == expected, "V12 不得将观察图或未登记参考传给模型")
     spec = dict(key=args.key, medium=medium, pair_q=args.pair_q, revision=args.revision,
                 mode="i2i" if references else "t2i", prompt_sha256=hashlib.sha256(prompt.encode()).hexdigest(),
                 references=[str(p) for p in references], reference_sha256s=hashes, parent_sha256s=parents,
                 transparent_background=transparent, transparency_purpose=purpose, **route)
     if spec["provider"] == "dreamina":
         spec["canvas_id"] = args.canvas_id
+    if v12:
+        spec["handoff_version"] = 12
+        if args.pilot_id:
+            spec["pilot_id"] = args.pilot_id
     return spec, prompt, warnings
 
 
@@ -186,7 +209,7 @@ def check_candidate(record, result, output):
     width, height = pixels["size"]
     if record["pair_q"]:
         correct_size = abs(width * 3 - height) <= 1
-    elif record["provider"] == "dreamina" or record["size"] == "16:9":
+    elif record["provider"] in ("dreamina", "native") or record["size"] == "16:9":
         correct_size = abs(width * 9 - height * 16) <= 8
     else:
         correct_size = f"{width}x{height}" == record["size"]
@@ -202,7 +225,7 @@ def execute(spec, prompt, args):
     active = root / "jobs" / f"{identifier}.json"
     output = root / "candidates" / f"{job}.png"
     receipt = root / ("q-receipts" if args.pair_q else "receipts") / f"{identifier}.json"
-    hold = root / "holds" / f"{spec['route']}.json"
+    hold = getattr(args, "production_root", root) / "holds" / f"{spec['route']}.json"
     with job_lock(active.with_suffix(".lock")):
         previous = load(active) if active.is_file() else {}
         status = previous.get("status")
@@ -223,7 +246,7 @@ def execute(spec, prompt, args):
                 return {**previous, "status": "review_required"}
         if hold.exists() and not args.resume_after_quota:
             return {**spec, "status": QUOTA, "choices": CHOICES}
-        if spec["provider"] == "native":
+        if spec["provider"] == "native" and not args.native_receipt:
             return preview(spec, prompt, "native_required")
         if spec["provider"] == "dreamina":
             require(args.canvas_id, "即梦执行需要本项目的 --canvas-id")
@@ -234,13 +257,16 @@ def execute(spec, prompt, args):
         if previous.get("job_key") != job:
             previous = {}
         request = {**spec, "job_key": job, "output": str(output)}
-        if not previous.get("resumable"):
+        if spec["provider"] != "native" and not previous.get("resumable"):
             save(active, {**request, "status": "submitting"})
 
         def on_accepted(accepted):
             save(active, {**accepted, **request})
 
-        result = dispatch(spec, prompt, args, output, job, previous, on_accepted)
+        if spec["provider"] == "native":
+            result = import_native(spec, args.native_receipt, output)
+        else:
+            result = dispatch(spec, prompt, args, output, job, previous, on_accepted)
         record = {**result, **request, "status": result["status"]}
         if (previous.get("resumable") and record["status"] == "error"
                 and not result.get("terminal") and result.get("phase") != "failed"):
@@ -266,16 +292,55 @@ def preview(spec, prompt, status):
     return dict(spec, status=status, imagegenArgs=params)
 
 
+def import_native(spec, path, output):
+    """Import a completed host result with its own execution evidence, never infer a request from an image."""
+    from build_review_sheets import atomic_write
+    from validate_records import text
+    rec = load(path)
+    require(rec.get("status") == "completed" and text(rec.get("request_id")) and text(rec.get("model"))
+            and all(rec.get(k) == spec[k] for k in ("key", "prompt_sha256", "mode", "reference_sha256s")),
+            "原生生图执行回执需可追溯至实际提示词和参考图")
+    source = verify_file({"path": rec["output"], "sha256": rec["sha256"]}, path.parent, image=True)
+    raw = source.read_bytes()
+    require(hashlib.sha256(raw).hexdigest() == rec["sha256"] and raw.startswith(b"\x89PNG\r\n\x1a\n"),
+            "原生候选必须使用已核对的 PNG")
+    atomic_write(output, raw)
+    return {k: rec[k] for k in ("status", "request_id", "model", "mode", "reference_sha256s", "sha256")}
+
+
 def run(args):
+    from casting_pilot import read_inputs, route_context
+    from cost_forecast import forecast
     require(args.revision > 0, "--revision 须为正整数")
-    if args.manifest and not args.pair_q and args.revision == 1:
-        row = unique_rows(load(args.batch), "reference", "导演队列")[args.key]
+    queue, config = read_inputs(args)
+    v12 = config.get("handoff_version") == 12
+    if v12:
+        queue, winner = route_context(args, queue, config)
+        if winner:
+            return {**winner, "status": "reuse_review", "path": winner["output"]}
+    if args.manifest and not args.pair_q and args.revision == 1 and not args.pilot_id:
+        row = unique_rows(queue, "reference", "导演队列")[args.key]
         path = approved_image(row, args.manifest)
         if path:
+            if v12:
+                from validate_records import validate_reviewed_parent
+                validate_reviewed_parent(load(args.manifest), args.manifest.parent, row)
             return dict(status="reuse_review", key=args.key, path=str(path), sha256=file_digest(path))
-    spec, prompt, warnings = prepare(args)
+    spec, prompt, warnings = prepare(args, queue=queue, config=config)
+    require(not args.native_receipt or (args.execute and spec["provider"] == "native"),
+            "--native-receipt 仅用于原生路线的 --execute 归档")
+    budget = forecast(args, spec) if v12 else None
     if not args.execute:
-        return dict(preview(spec, prompt, "dry_run"), warnings=warnings)
+        draft = dict(preview(spec, prompt, "dry_run"), warnings=warnings)
+        if v12:
+            draft["forecast"] = budget
+        return draft
+    if v12:
+        save(args.work_dir / "forecast.json", budget)
+        if args.pilot_id:
+            args = copy.copy(args)
+            args.production_root = args.work_dir.resolve()
+            args.work_dir = args.production_root / "pilot" / args.pilot_id
     return execute(spec, prompt, args)
 
 
@@ -283,6 +348,8 @@ def parser():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("batch", type=Path, help="完整导演队列 base_image_prompt_batch.json")
     cli.add_argument("--key", required=True, help="本次单个逻辑键，含 CH / SC / PR")
+    cli.add_argument("--pilot-id", help="仅用于 V12 的 pilot.samples 试样，候选与正式库隔离")
+    cli.add_argument("--native-receipt", type=Path, help="原生路线实际完成后，归档宿主请求回执和原始 PNG")
     cli.add_argument("--config", type=Path, help="默认读取队列同目录 project_config.json")
     cli.add_argument("--medium", choices=("live_action", "2d", "3d"))
     cli.add_argument("--manifest", type=Path, help="本机采用清单 asset_manifest.json")

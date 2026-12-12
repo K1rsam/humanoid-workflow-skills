@@ -283,6 +283,109 @@ def concrete_wardrobe(signature):
                 bool(FABRIC_ANCHOR.search(signature) or EVERYDAY_FABRIC.search(signature)) >= 2)
 
 
+CASTING_FIELDS = ("casting", "skin", "hair", "wardrobe", "fabric", "light", "keep", "change")
+CASTING_TIERS = {"lead", "main", "antagonist", "support", "minor"}
+PREGNANCY = re.compile(r"孕期|孕肚|显怀|怀孕|身孕|孕晚|晚孕|临产|分娩|孕[一二三四五六七八九十0-9]+个?月")
+BODY_STATE = re.compile(PREGNANCY.pattern + r"|产后|术后|伤病|石膏|截肢")
+MATERNITY_MONTH = re.compile(r"([一二三四五六七八九十1-9]|10)个?月(?:的)?(?:孕|身孕)|(?:怀孕|孕)([一二三四五六七八九十1-9]|10)个?月")
+SHAPING = re.compile(r"(?:紧|窄|纤细|收|束|细)腰|腰(?:前|部|腹|线)?(?:流畅|自然|明显|迅速|向内)*回收|小蛮腰|平坦小腹|腹部平坦")
+HAIR_STATE = re.compile(r"散发(?!出)|发丝散落|头发没梳|未梳|没梳|略散|凌乱|散开|散乱")
+HAIR_CONFLICT = re.compile(r"梳(?:得)?整齐|光泽顺滑|一丝不乱|梳理得当|梳齐贴服")
+FACE_BLOCK = re.compile(r"(?:手握|手持|手拿|手捧|叼着|衔着|嘴叼|口叼|嘴含|叼住)(?!空)|(?:嘴|口鼻|下颌|下巴)(?:被|由).{0,10}遮[住挡]")
+LAYOUT_CONFLICT = re.compile(
+    r"(?:左侧?三[栏列格]|前三[栏列格]|左[一二12](?:[和与、]左?[二2])?)(?!背面)"
+    r"(?:(?!背面|左[三3]背|左[三3]从|右[上侧下]|锁骨|颈根|不入画)[^。；\n]){0,32}"
+    r"(?:从?头顶(?:至|到)|含头|头部完整|头脸完整|完整[头人]|不裁头)"
+    r"|右下(?:格|栏|方)?[^。；\n]{0,22}(?:无头|(?:锁骨|颈根)[^，。；\n]{0,8}裁切|头部出画|下巴不入画)"
+    r"|三(?:幅|张|栏|列)(?:全身)?(?:脚底[与和到至])?头顶(?:均|都|全部|各自)?完整"
+)
+MEDIUM_CONFLICT = {
+    "2d": re.compile(r"真人摄影|仿真人|真人毛孔|写实毛孔|皮肤毛孔|三维建模|3D建模", re.I),
+    "3d": re.compile(r"真人摄影|仿真人|真人毛孔|写实毛孔|皮肤毛孔|二维平涂|2D平涂", re.I),
+    "live_action": re.compile(r"三维建模|3D建模|二维平涂|2D平涂|卡通渲染", re.I),
+}
+
+
+def state_overrides_figure(row):
+    """Use a documented persistent story state in place of generic styling instructions."""
+    design = row.get("casting_design")
+    return bool(isinstance(design, dict)
+                and _find_positive_hit(BODY_STATE, str(design.get("change", "")))
+                and _find_positive_hit(BODY_STATE, str(row.get("state_reason") or "")))
+
+
+def design_key(phrase):
+    return re.sub(r"[\W_]", "", phrase).casefold() if isinstance(phrase, str) else ""
+
+
+def _months(text):
+    numbers = "〇一二三四五六七八九十"
+    return {int(t) if t.isdecimal() else numbers.index(t)
+            for a, b in MATERNITY_MONTH.findall(text) for t in (a or b,)}
+
+
+def validate_design_row(row, *, medium=None):
+    """Validate a single V12 row, including the exact prompt used for generation."""
+    ref = row["reference"]
+    prompt = row["prompt"]
+    design = row.get("casting_design")
+
+    def need(value, why):
+        if not value:
+            raise ValueError(f"{ref} {why}")
+
+    need(isinstance(design, dict), "CASTING_DESIGN_REQUIRED 缺少逐人 casting_design")
+    need(row.get("role_tier") in CASTING_TIERS, "CASTING_TIER_REQUIRED 请逐人确定角色层级")
+    for key in ("story_character_id", "identity_id", "hair_version", "wardrobe_signature", "wardrobe_occasion"):
+        need(design_key(row.get(key)), f"CASTING_FIELD_REQUIRED 缺少 {key}")
+    need(row.get("board_layout") == "five_view", "CASTING_LAYOUT_REQUIRED 单人定妆须登记 five_view")
+    seen = set()
+    for key in (*CASTING_FIELDS, "contrast"):
+        value = design.get(key)
+        token = design_key(value)
+        need(len(token) > 1 and token not in {"默认", "通过", "无", "正常", "同上", "精致", "好看", "待定", "沿用母版"}
+             and not EMPTY_TEMPLATE.search(value), f"CASTING_FIELD_EMPTY {key} 须说明具体可见特征")
+        need(token not in seen, f"CASTING_DUPLICATE_DETAIL {key} 与其他设计项重复")
+        seen.add(token)
+        if key != "contrast":
+            need(value.strip() in prompt, f"CASTING_PROMPT_DRIFT 送模正文漏写或改写 {key}，请同步当前设计")
+    need(row["wardrobe_signature"].strip() in prompt, "CASTING_PROMPT_DRIFT 送模正文漏写 wardrobe_signature")
+    sources = design.get("reference_studies")
+    need(isinstance(sources, list) and (sources or design_key(design.get("reference_gap"))),
+         "CASTING_REFERENCE_REQUIRED 登记实看的参考图或无图原因")
+    inputs, visited = set(), set()
+    for study in sources:
+        need(isinstance(study, dict) and design_key(study.get("source")) and design_key(study.get("observation"))
+             and study.get("usage") in ("input", "study"), "CASTING_REFERENCE_REQUIRED 缺参考标识、用途或具体学习点")
+        source = study["source"]
+        need(source not in visited, "CASTING_REFERENCE_CONFLICT 相同参考不能多次登记")
+        visited.add(source)
+        if study["usage"] == "input":
+            inputs.add(source)
+    registered = row.get("reference_assets") or []
+    need(isinstance(registered, list) and all(isinstance(k, str) for k in registered)
+         and set(registered) == inputs, "CASTING_REFERENCE_CONFLICT 实际入模参考与 reference_assets 不一致")
+    need(not _find_positive_hit(FACE_BLOCK, prompt) and not EVIDENCE.search(prompt),
+         "CASTING_ACTION_CONFLICT 正式人物板应清除手持表演、遮脸物和原文证据")
+    need(not LAYOUT_CONFLICT.search(prompt),
+         "CASTING_LAYOUT_CONFLICT 左一、左二从锁骨裁切，左三保留后脑，右两格均为完整头像")
+    if medium:
+        need(medium in MEDIUM_CONFLICT and not _find_positive_hit(MEDIUM_CONFLICT[medium], prompt),
+             "CASTING_MEDIUM_CONFLICT 按本剧媒介重写面部和材料表现")
+    state = "。".join(str(row.get(k) or "") for k in ("reference", "wardrobe_occasion", "state_reason", "wardrobe_signature"))
+    visible = design["change"] + "。" + design["hair"]
+    if _find_positive_hit(PREGNANCY, state) or _find_positive_hit(PREGNANCY, design["change"]):
+        need(state_overrides_figure(row) and _find_positive_hit(PREGNANCY, design["change"]),
+             "CASTING_STATE_LOST 请在 state_reason 与 change 明确当前孕期形态")
+        if _months(state):
+            need(_months(state) == _months(design["change"]) and len(_months(state)) == 1,
+                 "CASTING_STATE_LOST 当前孕月与 change 不符，明确时点和侧身轮廓")
+        need(not _find_positive_hit(SHAPING, prompt), "CASTING_SHAPE_CONFLICT 孕态与常规收腰指令冲突")
+    if _find_positive_hit(HAIR_STATE, state) or _find_positive_hit(HAIR_STATE, visible):
+        need(_find_positive_hit(HAIR_STATE, visible) and not _find_positive_hit(HAIR_CONFLICT, prompt),
+             "CASTING_HAIR_CONFLICT 散发状态丢失或与常规梳理指令冲突")
+
+
 def figure_issues(row, prompt, period_idol, current_casting=True):
     problems = []
     selected = row.get("figure_profile") == SELECTED
@@ -305,6 +408,10 @@ def figure_issues(row, prompt, period_idol, current_casting=True):
     if tier == SELECTED:
         if not ages:
             problems.append(("FIGURE_AGE_NOT_IN_PROMPT", "在送模提示词写入本人当场年龄或已确认范围，含换装状态。"))
+        if state_overrides_figure(row):
+            if not _find_positive_hit(MODEST_FIT, prompt):
+                problems.append(("MODEST_NECKLINE_MISSING", "按当前状态明确衣领和覆盖结构。"))
+            return problems
         bust = bust_observations(prompt)
         if "fullness" not in bust:
             problems.append(("ADULT_FEMALE_BUST_FULLNESS_MISSING", "在本人着装造型中写清丰满的胸型或上围体量。"))
@@ -647,6 +754,12 @@ def check_batch(batch: object, *, allow_bundled_props: bool = False, aesthetic_p
                         "detail": f"群像名称指定了明确人数（{cnt[0]}），建议在提示词显式锁死“严格恰好{cnt[0]}，禁止多余背景人影”，并在实审逐一点数",
                     })
             if single:
+                if "casting_design" in row:
+                    try:
+                        validate_design_row(row)
+                    except ValueError as exc:
+                        detail = str(exc)[len(reference) + 1:]
+                        issues.append(dict(row=row_number, reference=reference, code=detail.split()[0], detail=detail))
                 for code, detail in figure_issues(row, prompt, aesthetic_profile == "period_idol", current_casting):
                     issues.append({"row": row_number, "reference": reference, "code": code, "detail": detail})
             if single and aesthetic_profile == "period_idol":
@@ -807,7 +920,7 @@ def main() -> int:
             if args.registry or any("required_for_episodes" not in row for row in queue):
                 registry = handoff.load(args.registry) if args.registry else None
                 queue = handoff.queue_rows(queue, registry, handoff.collect_usage(handoff.episode_parts(storyboard)), cast=cast)
-            print(json.dumps(review_asset_plan(queue, config, storyboard, cast=cast), ensure_ascii=False, indent=2))
+            print(json.dumps(review_asset_plan(queue, config, storyboard, cast=cast, v260=True), ensure_ascii=False, indent=2))
             return 0
         batch = json.loads(args.batch.read_text(encoding="utf-8-sig"))
         current_casting = current_casting_for_batch(args.batch)

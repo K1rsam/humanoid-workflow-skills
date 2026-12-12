@@ -10,7 +10,7 @@ from io import BytesIO
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from PIL import Image, ImageChops, ImageDraw, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageOps, ImageStat
 
 from validate_records import verify_visible_pixels
 
@@ -85,6 +85,38 @@ def inspect_png(path, *, allow_rgba_panels=False) -> dict:
     image = decode_png(raw)
     review = assess_alpha(alpha_stats(image), "rgba" if allow_rgba_panels else "solid")
     return dict(review, path=str(path), size=list(image.size), sha256=hashlib.sha256(raw).hexdigest())
+
+
+def garment_sample(path, region, *, expected=None):
+    """Measure a reviewer-selected, lit garment patch. Never infer subject or garment location."""
+    import colorsys
+    raw = Path(path).read_bytes()
+    with decode_png(raw) as im:
+        x, y, w, h = region
+        if min(x, y) < 0 or min(w, h) <= 0 or x + w > im.width or y + h > im.height:
+            raise ValueError("样本矩形超出原图")
+        patch = im.crop((x, y, x + w, y + h))
+        if alpha_stats(patch)["hasTransparency"]:
+            raise ValueError("取样区含透明像素，请选择衣料内部")
+        rgb = ImageStat.Stat(patch.convert('RGB')).median
+    hue, saturation, value = colorsys.rgb_to_hsv(*(c / 255 for c in rgb))
+    result = dict(path=str(path), sha256=hashlib.sha256(raw).hexdigest(), region=list(region),
+                  median_rgb=rgb, hue_deg=round(hue * 360, 1), expected=expected,
+                  status="PASS", visualReviewRequired=True)
+    # A human picks the expected hue and area. Gray, very dark patches and
+    # obvious hue disagreements need visual confirmation under neutral light.
+    if expected:
+        ref = bytes.fromhex(expected.removeprefix('#'))
+        if len(ref) != 3:
+            raise ValueError('对照色使用 RRGGBB')
+        ref_hue, ref_saturation, ref_value = colorsys.rgb_to_hsv(*(c / 255 for c in ref))
+        delta = abs(hue - ref_hue)
+        result['hue_delta_deg'] = round(min(delta, 1 - delta) * 360, 1)
+        if min(saturation, ref_saturation, value, ref_value) < 0.1:
+            result.update(status='REVIEW', reason='LOW_CHROMA_OR_DARK')
+        elif result['hue_delta_deg'] > 60:
+            result.update(status='REVIEW', reason='CHECK_GARMENT_COLOR')
+    return result
 
 
 def _publish_copy(image, output, profile, *, rgba=False):
@@ -172,6 +204,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     inspect = commands.add_parser("inspect")
+    sample = commands.add_parser("garment-sample", help="复核指定衣料区域的中位 RGB 和色相差")
+    sample.add_argument("source", type=Path)
+    sample.add_argument("region", type=int, nargs=4, metavar=("X", "Y", "WIDTH", "HEIGHT"))
+    sample.add_argument("--expected", help="对照色 RRGGBB，仅作复看提示")
     clean = commands.add_parser("clean")
     for command in (inspect, clean):
         command.add_argument("source", type=Path)
@@ -185,7 +221,9 @@ def main():
     pair.add_argument("--non-child", action="store_true", required=True)
     args = parser.parse_args()
     try:
-        if args.command == "inspect":
+        if args.command == "garment-sample":
+            result = garment_sample(args.source, args.region, expected=args.expected)
+        elif args.command == "inspect":
             result = inspect_png(args.source, allow_rgba_panels=args.allow_rgba_panels)
         elif args.command == "clean":
             result = clean_png(args.source, args.output, allow_rgba_panels=args.allow_rgba_panels,

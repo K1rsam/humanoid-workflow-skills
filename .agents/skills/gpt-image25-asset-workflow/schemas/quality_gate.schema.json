@@ -1,6 +1,39 @@
 {
   "type": "object",
+  "$defs": {
+    "view_observation": {
+      "type": "object",
+      "required": ["location", "observation", "status"],
+      "properties": {
+        "location": {"type": "string", "minLength": 1},
+        "observation": {"type": "string", "minLength": 1},
+        "status": {"enum": ["pending", "pass", "fail", "unclear"]}
+      },
+      "additionalProperties": false
+    }
+  },
   "properties": {
+    "visual_review": {
+      "type": "object",
+      "required": ["sha256", "keep", "change", "thumbnail", "native", "cast", "continuity", "layout", "panels"],
+      "properties": {
+        "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "keep": {"type": "string", "minLength": 1},
+        "change": {"type": "string", "minLength": 1},
+        "thumbnail": {"$ref": "#/$defs/view_observation"},
+        "native": {"$ref": "#/$defs/view_observation"},
+        "cast": {"$ref": "#/$defs/view_observation"},
+        "continuity": {"$ref": "#/$defs/view_observation"},
+        "layout": {"$ref": "#/$defs/view_observation"},
+        "panels": {
+          "type": "object",
+          "required": ["front_body", "side_body", "back", "front_face", "angled_face"],
+          "additionalProperties": {"type": "string", "minLength": 1},
+          "maxProperties": 5
+        }
+      },
+      "additionalProperties": false
+    },
     "schema_version": {
       "const": "2.0.0"
     },
@@ -15,6 +48,7 @@
     "asset_kind": {
       "enum": [
         "character",
+        "animal",
         "extras",
         "scene",
         "prop",
@@ -29,6 +63,7 @@
         "identity",
         "five_view",
         "seven_view",
+        "animal",
         "extras",
         "scene",
         "prop",

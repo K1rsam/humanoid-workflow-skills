@@ -18,7 +18,7 @@ import update_from_github as updater
 class HandoffV240Tests(unittest.TestCase):
     def test_installed_project_bundle_version(self):
         skills_root = SKILL.parent
-        self.assertEqual("2.5.0", updater.bundle_version(skills_root))
+        self.assertEqual("2.6.0", updater.bundle_version(skills_root))
 
     def test_check_all_identity_masters_blocks_disconnected_general_states(self):
         disconnected = [

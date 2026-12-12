@@ -95,7 +95,7 @@ def finish_report(out_dir, report_name, report, pages, previous, prefix):
     report["pages"] = pages
     # Retire only previously indexed pages whose bytes still match the report.
     for name, entry in previous.items():
-        if name in pages or not re.fullmatch(prefix + r"[0-9]+\.jpg", name):
+        if name in pages or not re.fullmatch(prefix + r"[0-9]+\.(?:jpg|png)", name):
             continue
         f = out_dir / name
         if f.is_file() and hashlib.sha256(f.read_bytes()).hexdigest() == entry.get("sha256"):
@@ -255,17 +255,37 @@ def build_sheets(image_dir: Path, out_dir: Path, cols: int = 3, rows: int = 4) -
     return report
 
 
-def build_cast_faces(image_dir: Path, out_dir: Path, leads: list[str] | None = None, cols: int = 6, rows: int = 4) -> dict:
-    """Build anti-lookalike portrait comparison sheets from top-right portraits of all single-character five-view PNGs."""
+def _selected_boards(image_dir, only):
+    paths = review_files(image_dir, characters_only=True)
+    if not only:
+        return paths
+    unknown = set(only) - {label for p in paths for label in (p.name, p.stem)}
+    if unknown:
+        raise ValueError("Missing single-character PNGs: " + ", ".join(sorted(unknown)))
+    return [p for p in paths if p.name in only or p.stem in only]
+
+
+def _review_board(f: Path, expected_sha: str):
+    raw = f.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != expected_sha:
+        raise ValueError("Character image changed while building the review sheet")
+    return decode_png(raw)
+
+
+def build_cast_faces(image_dir: Path, out_dir: Path, leads: list[str] | None = None,
+                     cols: int = 6, rows: int = 4, *, blind=False, only=None) -> dict:
+    """Blind walls suppress the role label, lead highlight, shoulders and file ordering cues."""
     out_dir.mkdir(parents=True, exist_ok=True)
     if image_dir.resolve() == out_dir.resolve():
         raise ValueError("Review output must be separate from input images")
-    previous = prior_report(out_dir, "cast_faces_report.json").get("pages", {})
+    file_prefix = "blind_faces_" if blind else "cast_faces_"
+    report_name = file_prefix + "report.json"
+    previous = prior_report(out_dir, report_name).get("pages", {})
     pages = {}
     reused = 0
     errors = []
-    lead_tokens = [t.strip() for t in (leads or []) if t.strip()]
-    chars = review_files(image_dir, characters_only=True)
+    lead_tokens = [] if blind else [t.strip() for t in (leads or []) if t.strip()]
+    chars = _selected_boards(image_dir, only)
     file_hashes = {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in chars}
 
     def is_lead(path: Path) -> bool:
@@ -274,16 +294,16 @@ def build_cast_faces(image_dir: Path, out_dir: Path, leads: list[str] | None = N
     # Pin leads first on every sheet's first entries (or front of overall list)
     lead_files = [f for f in chars if is_lead(f)]
     other_files = [f for f in chars if not is_lead(f)]
-    ordered = lead_files + other_files
+    ordered = sorted(chars, key=file_hashes.get) if blind else lead_files + other_files
 
     per_sheet = cols * rows
-    tw, th, label_h = 320, 270, 30
+    tw, th, label_h = (480, 210, 30) if blind else (320, 270, 30)
     font = load_font(17)
     sheets = []
     for start in range(0, len(ordered), per_sheet):
         chunk = ordered[start:start + per_sheet]
-        sp = out_dir / f"cast_faces_{start // per_sheet + 1:02d}.jpg"
-        key = page_identity(chunk, file_hashes, ["cast-v2", cols, rows], {p.name for p in lead_files})
+        sp = out_dir / f"{file_prefix}{start // per_sheet + 1:02d}.jpg"
+        key = page_identity(chunk, file_hashes, ["cast-v3", cols, rows, blind, start], {p.name for p in lead_files})
         sheets.append(str(sp))
         if reusable_page(sp, key, previous):
             pages[sp.name] = previous[sp.name]
@@ -297,19 +317,25 @@ def build_cast_faces(image_dir: Path, out_dir: Path, leads: list[str] | None = N
             x0, y0 = c * tw, r * (th + label_h)
             lead_flag = is_lead(f)
             try:
-                with Image.open(f) as im:
+                with _review_board(f, file_hashes[f]) as im:
                     w, h = im.size
-                    portrait = im.crop((int(w * 0.67), 0, w, int(h * 0.50))).convert("RGB")
-                    portrait.thumbnail((tw - 6, th - 6))
-                    px = x0 + (tw - portrait.width) // 2
-                    py = y0 + label_h + (th - portrait.height) // 2
-                    canvas.paste(portrait, (px, py))
+                    boxes = [(int(w * 0.67), 0, w, h // 2)]
+                    if blind:
+                        boxes = [(round(w * .69), y, round(w * .98), y + round(h * .405))
+                                 for y in (0, h // 2)]
+                    span = tw // len(boxes)
+                    for i, box in enumerate(boxes):
+                        portrait = im.crop(box).convert("RGB")
+                        portrait.thumbnail((span - 6, th - 6))
+                        px = x0 + i * span + (span - portrait.width) // 2
+                        py = y0 + label_h + (th - portrait.height) // 2
+                        canvas.paste(portrait, (px, py))
             except (OSError, ValueError) as exc:
                 errors.append({"file": f.name, "reason": str(exc)})
             bar_color = (160, 40, 40) if lead_flag else (34, 34, 34)
             draw.rectangle([x0, y0, x0 + tw - 1, y0 + label_h - 1], fill=bar_color)
             prefix = "★" if lead_flag else ""
-            label = f"{prefix}{f.stem.removeprefix('角色-')}"[:17]
+            label = f"#{start + idx + 1:03d}" if blind else f"{prefix}{f.stem.removeprefix('角色-')}"[:17]
             draw.text((x0 + 6, y0 + 5), label, fill=(255, 255, 255), font=font)
             if lead_flag:
                 draw.rectangle([x0 + 1, y0 + 1, x0 + tw - 2, y0 + th + label_h - 2], outline=(185, 35, 35), width=3)
@@ -318,7 +344,7 @@ def build_cast_faces(image_dir: Path, out_dir: Path, leads: list[str] | None = N
             pages[sp.name] = entry
 
     report = {
-        "status": "FAIL" if errors else "PASS",
+        "status": "FAIL" if errors or not ordered else "PASS",
         "errors": errors,
         "image_dir": str(image_dir),
         "single_characters_found": len(ordered),
@@ -327,7 +353,86 @@ def build_cast_faces(image_dir: Path, out_dir: Path, leads: list[str] | None = N
         "sheets_reused": reused,
         "sheet_paths": sheets,
     }
-    finish_report(out_dir, "cast_faces_report.json", report, pages, previous, "cast_faces_")
+    if blind:
+        report["key"] = {f"#{n:03d}": {"file": f.name, "sha256": file_hashes[f]}
+                         for n, f in enumerate(ordered, 1)}
+    finish_report(out_dir, report_name, report, pages, previous, file_prefix)
+    return report
+
+
+def _native_panels(im: Image.Image):
+    """Rearrange the five intended panels at native scale. No face detection or pass claim."""
+    w, h = im.size
+    if abs(w / h - 16 / 9) > .01 or h < 2:
+        raise ValueError("Expected a 16:9 five-view board")
+    a, b, c = round(2 * w / 9), round(4 * w / 9), round(2 * w / 3)
+    rows = [
+        [("正脸 · 发际与妆容", (c, 0, w, h // 2)),
+         ("45° · 颌线与发束", (c, h // 2, w, h))],
+        [("正面 · 领肩与手部", (0, 0, a, h)),
+         ("侧面 · 体态与鞋履", (a, 0, b, h)),
+         ("背面 · 后发与衣长", (b, 0, c, h))],
+    ]
+    gap, header = 6, 32
+    width = max(c + 2 * gap, 2 * (w - c) + gap)
+    sheet = Image.new("RGB", (width, 2 * header + h + h - h // 2 + gap), (26, 35, 48))
+    draw, font = ImageDraw.Draw(sheet), load_font(17)
+    panels = []
+    y = 0
+    for row in rows:
+        x = 0
+        for label, box in row:
+            part = im.crop(box)
+            tile = Image.new("RGB", (part.width, header), (26, 35, 48))
+            ImageDraw.Draw(tile).text((5, 4), label, fill="white", font=font)
+            sheet.paste(tile, (x, y))
+            if "A" in part.getbands() or "transparency" in part.info:
+                rgba = part.convert("RGBA")
+                draw.rectangle((x, y + header, x + part.width - 1, y + header + part.height - 1), fill=(192, 192, 192))
+                sheet.paste(rgba, (x, y + header), rgba.getchannel("A"))
+            else:
+                sheet.paste(part.convert("RGB"), (x, y + header))
+            panels.append({"label": label, "box": list(box), "origin": [x, y + header]})
+            x += part.width + gap
+        y += header + max(box[3] - box[1] for _, box in row) + gap
+    return sheet, panels
+
+
+def build_details(image_dir: Path, out_dir: Path, only=None) -> dict:
+    """Build one full-resolution PNG per selected character with both portrait angles adjacent."""
+    if image_dir.resolve() == out_dir.resolve():
+        raise ValueError("Review output must be separate from input images")
+    files = _selected_boards(image_dir, only)
+    if any(p.parent.resolve() == out_dir.resolve() for p in files):
+        raise ValueError("Review output must be separate from input images")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    previous = prior_report(out_dir, "details_report.json").get("pages", {})
+    pages, errors, paths = {}, [], []
+    reused = 0
+    for n, f in enumerate(files, 1):
+        page = out_dir / f"details_{n:04d}.png"
+        try:
+            raw = f.read_bytes()
+            digest = hashlib.sha256(raw).hexdigest()
+            key = page_identity([f], {f: digest}, "native-panels-v1")
+            if reusable_page(page, key, previous):
+                pages[page.name] = previous[page.name]
+                reused += 1
+            else:
+                with decode_png(raw) as im:
+                    canvas, panels = _native_panels(im)
+                data = BytesIO()
+                canvas.save(data, format="PNG", compress_level=3)
+                blob = data.getvalue()
+                atomic_write(page, blob)
+                pages[page.name] = {"input": key, "source": f.name, "source_sha256": digest,
+                                    "sha256": hashlib.sha256(blob).hexdigest(), "panels": panels}
+            paths.append(str(page))
+        except (OSError, ValueError) as exc:
+            errors.append({"file": f.name, "reason": str(exc)})
+    report = {"status": "FAIL" if errors or not files else "PASS", "errors": errors,
+              "sheets_created": len(pages) - reused, "sheets_reused": reused, "sheet_paths": paths}
+    finish_report(out_dir, "details_report.json", report, pages, previous, "details_")
     return report
 
 
@@ -364,6 +469,8 @@ def _infer_character_stem(stem: str) -> str:
 def build_identity_rows(image_dir: Path, out_dir: Path, batch_path: Path | None = None,
                         include_singletons: bool = False, max_cols: int = 5, rows_per_page: int = 4) -> dict:
     """Build per-character horizontal comparison strips ([★ Master] -> [Outfit 1] -> [Outfit 2]) showing face + 5-view body."""
+    if max_cols < 1 or rows_per_page < 1:
+        raise ValueError("Rows and columns must be positive")
     out_dir.mkdir(parents=True, exist_ok=True)
     if image_dir.resolve() == out_dir.resolve():
         raise ValueError("Review output must be separate from input images")
@@ -371,26 +478,41 @@ def build_identity_rows(image_dir: Path, out_dir: Path, batch_path: Path | None 
     by_name = {p.name: p for p in chars}
     groups: dict[str, list[tuple[Path, bool]]] = {}
 
-    if batch_path is not None and batch_path.is_file():
+    episode_by_file = {}
+    if batch_path is not None:
         queue = json.loads(batch_path.read_text(encoding="utf-8-sig"))
         ch_queue = {
             r["reference"]: r for r in queue
             if isinstance(r, dict) and isinstance(r.get("reference"), str) and r["reference"].endswith("CH")
+            and is_single_character(r["reference"], kind=r.get("asset_kind"), board_layout=r.get("board_layout"))
         }
         grouped_rows: dict[str, list[dict]] = {}
+        refs_by_person = {}
         for ref, r in ch_queue.items():
             fname = r.get("filename") or f"角色-{ref[:-2]}.png"
+            person = str(r.get("story_character_id") or r.get("identity_id") or _infer_character_stem(Path(fname).stem)).strip()
+            refs_by_person.setdefault(person, set()).add(ref)
             if fname not in by_name:
                 continue
-            person = str(r.get("story_character_id") or r.get("identity_id") or _infer_character_stem(Path(fname).stem)).strip()
             grouped_rows.setdefault(person, []).append(r)
+
+        def first_appearance(row):
+            eps = row.get("episodes") or row.get("required_for_episodes") or []
+            return min((int(ep) for ep in eps if str(ep).isdecimal()), default=float("inf"))
+
         for person, rlist in grouped_rows.items():
-            group_refs = {r["reference"] for r in rlist}
+            group_refs = refs_by_person[person]
             ordered_items: list[tuple[Path, bool]] = []
-            for r in sorted(rlist, key=lambda item: (not group_refs.isdisjoint(item.get("depends_on") or []), item["reference"])):
+            # Keep the root visible, retain queue order for equal first-appearance episodes.
+            for r in sorted(rlist, key=first_appearance):
                 fname = r.get("filename") or f"角色-{r['reference'][:-2]}.png"
                 is_master = group_refs.isdisjoint(r.get("depends_on") or [])
+                if first_appearance(r) != float("inf"):
+                    episode_by_file[fname] = first_appearance(r)
                 ordered_items.append((by_name[fname], is_master))
+            # Pin one root. Subsequent age anchors remain in story order.
+            master_index = next((i for i, (_, m) in enumerate(ordered_items) if m), 0)
+            ordered_items.insert(0, ordered_items.pop(master_index))
             groups[person] = ordered_items
     else:
         raw_groups: dict[str, list[Path]] = {}
@@ -408,14 +530,16 @@ def build_identity_rows(image_dir: Path, out_dir: Path, batch_path: Path | None 
     # Expand characters with > max_cols outfits into continuation rows
     visual_rows: list[tuple[str, list[tuple[Path, bool]]]] = []
     for person, items in selected_groups:
-        masters = [it for it in items if it[1]]
-        pin = masters[0] if masters else items[0]
-        for start in range(0, len(items), max_cols):
-            chunk = items[start:start + max_cols]
-            if start > 0 and pin not in chunk:
-                chunk = [pin, *chunk[:max_cols - 1]]
-            label = person if start == 0 else f"{person} (续)"
-            visual_rows.append((label, chunk))
+        pin = items[0]
+        visual_rows.append((person, items[:max_cols]))
+        # A pinned root occupies one cell on each subsequent row. Advance by
+        # the remaining capacity so no state drops off at row/page boundaries.
+        capacity = max(1, max_cols - 1)
+        for start in range(max_cols, len(items), capacity):
+            chunk = items[start:start + capacity]
+            if max_cols > 1:
+                chunk = [pin, *chunk]
+            visual_rows.append((f"{person} (续)", chunk))
 
     cell_w, face_h, body_h, label_h, row_header_w = 380, 190, 214, 30, 150
     row_h = label_h + face_h + body_h + 8
@@ -423,8 +547,14 @@ def build_identity_rows(image_dir: Path, out_dir: Path, batch_path: Path | None 
     font_bold = load_font(19)
     sheets = []
     errors = []
+    previous = prior_report(out_dir, "identity_rows_report.json").get("pages", {})
+    pages, hashes = {}, {}
     for page_idx, start in enumerate(range(0, len(visual_rows), rows_per_page), 1):
         page_rows = visual_rows[start:start + rows_per_page]
+        page_files = [f for _, chunks in page_rows for f, _ in chunks]
+        for f in page_files:
+            if f not in hashes:
+                hashes[f] = hashlib.sha256(f.read_bytes()).hexdigest()
         canvas = Image.new("RGB", (row_header_w + max_cols * cell_w, len(page_rows) * row_h), (242, 242, 242))
         draw = ImageDraw.Draw(canvas)
         for r_idx, (person_label, row_items) in enumerate(page_rows):
@@ -437,15 +567,18 @@ def build_identity_rows(image_dir: Path, out_dir: Path, batch_path: Path | None 
                 bar_color = (175, 32, 32) if is_master else (45, 45, 45)
                 draw.rectangle([x0, y0, x0 + cell_w - 3, y0 + label_h - 1], fill=bar_color)
                 tag = "★母版 " if is_master else ""
+                if f.name in episode_by_file:
+                    tag += f"E{episode_by_file[f.name]} "
                 draw.text((x0 + 6, y0 + 5), f"{tag}{f.stem.removeprefix('角色-')}"[:20], fill=(255, 255, 255), font=font)
                 try:
-                    with Image.open(f) as im:
+                    with _review_board(f, hashes[f]) as im:
                         w, h = im.size
-                        face = im.crop((int(w * 0.67), 0, w, int(h * 0.50))).convert("RGB")
-                        face.thumbnail((cell_w - 10, face_h - 6))
-                        fx = x0 + (cell_w - face.width) // 2
-                        fy = y0 + label_h + (face_h - face.height) // 2
-                        canvas.paste(face, (fx, fy))
+                        for i, (top, bottom) in enumerate(((0, h // 2), (h // 2, h))):
+                            face = im.crop((round(2 * w / 3), top, w, bottom)).convert("RGB")
+                            face.thumbnail((cell_w // 2 - 6, face_h - 6))
+                            fx = x0 + i * cell_w // 2 + (cell_w // 2 - face.width) // 2
+                            fy = y0 + label_h + (face_h - face.height) // 2
+                            canvas.paste(face, (fx, fy))
                         full = im.convert("RGB")
                         full.thumbnail((cell_w - 10, body_h - 6))
                         bx = x0 + (cell_w - full.width) // 2
@@ -456,9 +589,10 @@ def build_identity_rows(image_dir: Path, out_dir: Path, batch_path: Path | None 
                 border = (195, 35, 35) if is_master else (195, 195, 195)
                 draw.rectangle([x0, y0, x0 + cell_w - 3, y0 + row_h - 4], outline=border, width=3 if is_master else 1)
         sp = out_dir / f"identity_rows_{page_idx:02d}.jpg"
-        data = BytesIO()
-        canvas.save(data, format="JPEG", quality=90)
-        atomic_write(sp, data.getvalue())
+        key = page_identity(page_files, hashes, ["identity-v2", max_cols, rows_per_page,
+                            [(label, [(f.name, master, episode_by_file.get(f.name)) for f, master in chunk])
+                             for label, chunk in page_rows]])
+        pages[sp.name] = save_page(canvas, sp, 90, key)
         sheets.append(str(sp))
 
     report = {
@@ -469,10 +603,13 @@ def build_identity_rows(image_dir: Path, out_dir: Path, batch_path: Path | None 
         "rows_rendered": len(visual_rows),
         "sheets_created": len(sheets),
         "sheet_paths": sheets,
+        "rendered_rows": [[f.name for f, _ in items] for _, items in visual_rows],
+        "first_episodes": episode_by_file,
+        "source_sha256": {f.name: digest for f, digest in hashes.items()},
         "characters": [{"person": p, "states": [f.name for f, _ in items],
                         "masters": [f.name for f, m in items if m]} for p, items in selected_groups],
     }
-    atomic_write(out_dir / "identity_rows_report.json", json.dumps(report, ensure_ascii=False, indent=2).encode("utf-8"))
+    finish_report(out_dir, "identity_rows_report.json", report, pages, previous, "identity_rows_")
     return report
 
 
@@ -492,6 +629,13 @@ def main() -> int:
     p_faces.add_argument("--leads", type=str, default="", help="Comma-separated protagonist names to pin & highlight")
     p_faces.add_argument("--cols", type=int, default=6)
     p_faces.add_argument("--rows", type=int, default=4)
+    p_faces.add_argument("--blind", action="store_true", help="Numbered front/45-degree pairs. Key in blind_faces_report.json")
+    p_faces.add_argument("--only", action="append", help="Exact PNG filename or stem. Repeat for same-scene comparisons")
+
+    p_details = sub.add_parser("details", help="Native 1:1 facial, hair, collar, side, hand and shoe inspection PNGs")
+    p_details.add_argument("image_dir", type=Path, help="Flat image directory or adopted asset manifest JSON")
+    p_details.add_argument("out_dir", type=Path)
+    p_details.add_argument("--only", action="append", help="Exact PNG filename or stem. Repeat for multiple boards")
 
     p_crop = sub.add_parser("crop-face", help="Crop right-top portrait of a five-view character sheet for lock-face repair")
     p_crop.add_argument("source", type=Path)
@@ -506,7 +650,7 @@ def main() -> int:
     p_id.add_argument("--rows", type=int, default=4)
 
     args = parser.parse_args()
-    if args.command not in {"crop-face"} and (args.rows < 1 or args.cols < 1):
+    if args.command not in {"crop-face", "details"} and (args.rows < 1 or args.cols < 1):
         parser.error("--rows and --cols must be positive")
     if args.command == "sheets":
         res = build_sheets(args.image_dir, args.out_dir, args.cols, args.rows)
@@ -514,7 +658,14 @@ def main() -> int:
         return 0 if res["status"] == "PASS" else 1
     if args.command == "cast-faces":
         leads = [s.strip() for s in args.leads.split(",") if s.strip()]
-        res = build_cast_faces(args.image_dir, args.out_dir, leads, args.cols, args.rows)
+        res = build_cast_faces(args.image_dir, args.out_dir, leads, args.cols, args.rows,
+                               blind=args.blind, only=args.only)
+        if args.blind:
+            res.pop("key")
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if res["status"] == "PASS" else 1
+    if args.command == "details":
+        res = build_details(args.image_dir, args.out_dir, args.only)
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0 if res["status"] == "PASS" else 1
     if args.command == "identity-rows":
