@@ -43,6 +43,64 @@ class StampAndLayoutTests(unittest.TestCase):
         good = check_batch([{"reference": "收货凭条PR", "prompt": "极简大字凭条，严禁鲜红公章，蓝灰暗墨字迹。"}])
         self.assertEqual("PASS", good["status"])
 
+    def test_folk_red_lantern_blocks_white_or_red_ban_conflict_and_allows_real_red(self):
+        bad1 = check_batch([{"reference": "竹编红纸灯笼PR", "prompt": "竹篾椭圆纸灯笼，参考图浅灰纸显纸纹，不含徽记与红色元素。"}])
+        self.assertIn("COLOR_NAME_PROMPT_CONFLICT", [i["code"] for i in bad1["issues"]])
+        bad2 = check_batch([{"reference": "庭院一对红灯笼PR", "prompt": "院门楼一对暖米杏素纸古铜灯笼，严禁鲜红正红元素。"}])
+        self.assertIn("COLOR_NAME_PROMPT_CONFLICT", [i["code"] for i in bad2["issues"]])
+        bad3 = check_batch([{"reference": "新婚大红棉被面PR", "prompt": "低饱和暗藕褐棉布被面，严禁鲜红正红元素。"}])
+        self.assertIn("COLOR_NAME_PROMPT_CONFLICT", [i["code"] for i in bad3["issues"]])
+        good = check_batch([{"reference": "竹编红纸灯笼PR", "prompt": "16:9纯浅暖灰底，家扎竹篾椭圆传统朱红纸灯笼，纸纹自然，粗棉挂绳，无文字水印。"}])
+        self.assertEqual("PASS", good["status"])
+
+    def test_subject_colour_in_both_word_orders(self):
+        for ref, prompt in (
+            ("红灯笼PR", "传统白色灯笼，竹篾骨架，棉挂绳。"),
+            ("门楼红纸灯笼SC", "灯身改为浅灰色。"),
+            ("新年红棉袄CH", "左一左二锁骨上裁切且头部不入画，身穿白色棉袄。"),
+            ("大红婚被PR", "被面用暗藕褐色斜纹棉布。"),
+            ("红头绳PR", "两根米白色的头绳。"),
+            ("窗上红喜字SC", "玻璃上的喜字改成灰色。"),
+            ("红纸包PR", "折纸包，参考图纸为暖灰，成片另换红纸。"),
+            ("红纸请帖PR", "主体为乳白色，红绳装订。"),
+        ):
+            for style in ("project", "period_idol"):
+                with self.subTest(ref=ref, style=style):
+                    result = check_batch([dict(reference=ref, prompt=prompt)], aesthetic_profile=style)
+                    self.assertIn("COLOR_NAME_PROMPT_CONFLICT", [i["code"] for i in result["issues"]])
+
+    def test_explicit_ban_including_combined_exclusions(self):
+        for phrase in ("严禁红色元素", "不含徽记与红色元素", "不得出现任何可识别的红色元素",
+                       "去掉所有红色", "严禁任何大红鲜红正红元素或红色衣物", "不使用红色",
+                       "无红色徽章，另禁止红色元素", "不画红灯笼"):
+            with self.subTest(phrase=phrase):
+                result = check_batch([dict(reference="红灯笼PR", prompt="传统朱红灯笼，" + phrase)])
+                self.assertEqual(["COLOR_NAME_PROMPT_CONFLICT"], [i["code"] for i in result["issues"]])
+
+    def test_red_subject_can_exclude_specific_details(self):
+        for phrase in ("无红色徽章", "严禁红色公章红印泥", "不得出现红色五角星",
+                       "禁止红色水印", "无无关红色装饰", "背景无红色元素", "不用白色灯笼",
+                       "避免画成米白纸灯笼", "不把红灯笼画成白色", "参考图浅灰纸背景",
+                       "暖米杏素纸作背景", "白色流苏和米白挂绳", "纸条文字“禁止红色元素”"):
+            with self.subTest(phrase=phrase):
+                result = check_batch([dict(reference="红灯笼PR", prompt="朱红灯笼，" + phrase)])
+                self.assertEqual([], result["issues"])
+
+    def test_colour_is_bound_to_the_named_item(self):
+        for ref, prompt in (("红灯笼PR", "白底，朱红灯笼白色流苏。"),
+                            ("红喜字PR", "红喜字，白色灯笼图案。"),
+                            ("大红桥值班室SC", "暖灰墙面，无红色元素。"),
+                            ("红棉袄CH", "左一左二锁骨上裁切且头部不入画，红棉袄配白色头绳。")):
+            with self.subTest(ref=ref):
+                self.assertEqual([], check_batch([dict(reference=ref, prompt=prompt)])["issues"])
+
+    def test_actual_submission_is_strict_even_for_a_legacy_queue(self):
+        from submission_checks import check_submissions
+        row = dict(reference="红灯笼PR", prompt="竹篾朱红灯笼。", depends_on=[])
+        submitted = [{"key": row["reference"], "imagegenArgs": {"prompt": "竹篾白色灯笼。"}}]
+        result = check_submissions([row], None, None, "project", current_casting=False, submissions=submitted)
+        self.assertEqual(["COLOR_NAME_PROMPT_CONFLICT"], [i["code"] for i in result["issues"]])
+
     def test_five_view_requires_headless_crop_wording(self):
         bad = check_batch([{"reference": "许新默认状态CH", "prompt": "16:9 五视图，左侧三栏全身，右侧两张头像。"}])
         self.assertIn("FIVE_VIEW_HEADLESS_CROP_MISSING", [i["code"] for i in bad["issues"]])
@@ -57,26 +115,30 @@ class BeautyUpgradeTests(unittest.TestCase):
                "右侧上下两张头像。20岁许珍，五官精致，皮肤白皙通透，齐肩内扣短发配珍珠发卡，雾蓝色羊毛针织开衫配米白府绸衬衫。")
 
     def test_rustic_words_block_character(self):
-        bad = check_batch([{"reference": "许新默认状态CH", "prompt": self.GOOD_CH + "皮肤黝黑，真实自然皮肤肌理不磨皮。"}])
+        # Default project profile (V2.1.6 baseline) allows realistic period textures; explicit period_idol blocks them.
+        row = {"reference": "许新默认状态CH", "prompt": self.GOOD_CH + "皮肤黝黑，真实自然皮肤肌理不磨皮。"}
+        self.assertEqual("PASS", check_batch([row])["status"])
+        bad = check_batch([row], aesthetic_profile="period_idol")
         self.assertIn("AESTHETIC_DOWNGRADE_WORD", [i["code"] for i in bad["issues"]])
 
     def test_negated_or_reasoned_state_passes(self):
-        ok = check_batch([{"reference": "许珍默认状态CH", "prompt": self.GOOD_CH + "衣服整洁，无补丁。"}])
+        ok = check_batch([{"reference": "许珍默认状态CH", "prompt": self.GOOD_CH + "衣服整洁，无补丁。"}], aesthetic_profile="period_idol")
         self.assertEqual("PASS", ok["status"])
         reasoned = check_batch([{"reference": "许新落水状态CH", "prompt": self.GOOD_CH + "衣服湿透沾满泥渍。",
-                                 "state_reason": "第12集落水后爬上岸"}])
+                                 "state_reason": "第12集落水后爬上岸"}], aesthetic_profile="period_idol")
         self.assertEqual("PASS", reasoned["status"])
         self.assertEqual("AESTHETIC_STATE_ACCEPTED_WITH_REASON", reasoned["warnings"][0]["code"])
 
     def test_missing_aesthetic_anchors_warn(self):
         r = check_batch([{"reference": "许新默认状态CH", "prompt": (
-            "16:9 五视图：左一正面与左二纯侧面自锁骨上方裁切，头部与下巴完全不入画；左三完整背面头顶留白。19岁许新。")}])
+            "16:9 五视图：左一正面与左二纯侧面自锁骨上方裁切，头部与下巴完全不入画；左三完整背面头顶留白。19岁许新。")}],
+            aesthetic_profile="period_idol")
         self.assertIn("AESTHETIC_ANCHOR_MISSING", [w["code"] for w in r["warnings"]])
 
     def test_scene_and_prop_downgrades(self):
-        sc = check_batch([{"reference": "后屋夜间状态SC", "prompt": "空景，墙角堆满垃圾和霉斑。"}])
+        sc = check_batch([{"reference": "后屋夜间状态SC", "prompt": "空景，墙角堆满垃圾和霉斑。"}], aesthetic_profile="period_idol")
         self.assertIn("AESTHETIC_DOWNGRADE_WORD", [i["code"] for i in sc["issues"]])
-        pr = check_batch([{"reference": "木箱状态PR", "prompt": "纯净单体静物，斑驳木箱，保养良好。"}])
+        pr = check_batch([{"reference": "木箱状态PR", "prompt": "纯净单体静物，斑驳木箱，保养良好。"}], aesthetic_profile="period_idol")
         self.assertEqual("PASS", pr["status"])
         self.assertIn("AESTHETIC_SOFT_DOWNGRADE_REVIEW", [w["code"] for w in pr["warnings"]])
 
@@ -168,7 +230,7 @@ class TieredFigureAndWardrobeV290Tests(unittest.TestCase):
             + "22岁清秀女主，皮肤白皙通透，齐耳短发配发卡，身材纤细挺拔，"
             + "穿藏青粗灯芯绒宽大直筒裤、深炭灰夹克，脚穿老北京布鞋配白袜。"
         )
-        res = check_batch([{**self.selected(reference="江蓉默认态CH", clothing="藏青粗灯芯绒宽大直筒裤"), "prompt": prompt}])
+        res = check_batch([{**self.selected(reference="江蓉默认态CH", clothing="藏青粗灯芯绒宽大直筒裤"), "prompt": prompt}], aesthetic_profile="period_idol")
         self.assertEqual("FAIL", res["status"])
         codes = {w["code"] for w in res["issues"]}
         self.assertIn("ADULT_FEMALE_CURVE_PROPORTION_MISSING", codes)
@@ -179,7 +241,7 @@ class TieredFigureAndWardrobeV290Tests(unittest.TestCase):
             self.LAYOUT
             + "23岁明艳女主，皮肤白皙，大波浪长发，前凸后翘大长腿，身穿深V露乳沟真丝连衣裙。"
         )
-        bad = check_batch([{"reference": "俞榆晚宴态CH", "prompt": bad_prompt}])
+        bad = check_batch([{"reference": "俞榆晚宴态CH", "prompt": bad_prompt}], aesthetic_profile="period_idol")
         self.assertEqual("FAIL", bad["status"])
         self.assertIn("REVEALING_NECKLINE_FORBIDDEN", [i["code"] for i in bad["issues"]])
 
@@ -256,13 +318,13 @@ class TieredFigureAndWardrobeV290Tests(unittest.TestCase):
 
     def test_state_exception_only_relaxes_its_clothing_issue(self):
         r=self.selected(clothing="藏青林场防寒制服",occasion="雪天劳动")
-        self.assertIn("WARDROBE_DESIGN_NEEDS_REPAIR",[x["code"] for x in check_batch([r])["issues"]])
+        self.assertIn("WARDROBE_DESIGN_NEEDS_REPAIR",[x["code"] for x in check_batch([r], aesthetic_profile="period_idol")["issues"]])
         r["state_reason"]="导演觉得合适"
-        self.assertEqual("FAIL",check_batch([r])["status"])
+        self.assertEqual("FAIL",check_batch([r], aesthetic_profile="period_idol")["status"])
         r["state_reason"]="第2集风雪劳动必须穿这件岗位制服"
-        self.assertEqual("PASS",check_batch([r])["status"])
+        self.assertEqual("PASS",check_batch([r], aesthetic_profile="period_idol")["status"])
         r["prompt"]=r["prompt"].replace("胸腰臀轮廓","体态").replace("修长腿身比例","比例")
-        self.assertIn("ADULT_FEMALE_CURVE_PROPORTION_MISSING",[x["code"] for x in check_batch([r])["issues"]])
+        self.assertIn("ADULT_FEMALE_CURVE_PROPORTION_MISSING",[x["code"] for x in check_batch([r], aesthetic_profile="period_idol")["issues"]])
 
     def test_elder_and_rural_auntie_natural_body_with_upgraded_fabric_passes_cleanly(self):
         prompt = (

@@ -62,6 +62,72 @@ class ProductionV12(unittest.TestCase):
             release_audit.reviewed_queue(folder, manifest)
         self.assertEqual(h.freeze(f.args), receipt)
 
+    def test_color_policy_is_bound_to_new_receipts(self):
+        f = self.f
+        f.file("config.json", dict(self.cfg, color_policy="off"))
+        with self.assertRaisesRegex(ValueError, "不得关闭"):
+            h.freeze(f.args)
+        f.file("config.json", self.cfg)
+        receipt = h.freeze(f.args)
+        folder = f.args.output
+        self.assertEqual(h.load(folder/h.CONFIG)["color_policy"], h.COLOR_POLICY)
+        info = h.load(folder/h.MANIFEST)
+        self.assertEqual(info["checks"].pop("color_name_prompt"), "PASS")
+        (folder/h.MANIFEST).write_bytes(h.packed(info))
+        with self.assertRaisesRegex(ValueError, "色彩核对策略"):
+            h.check_files(folder)
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            h.check_files(folder, receipt["sha256"])
+
+    def test_only_reading_a_pre_policy_packet_can_warn_on_color(self):
+        f = self.f
+        key = "掌柜冬装红头绳CH"
+        story = fixture.STORY.replace("掌柜冬装", key[:-2])
+        f.file("locked.md", story)
+        f.rows[0].update(reference=key, prompt=self.row["prompt"] + "红头绳。")
+        f.file("rows.json", f.rows)
+        f.coverage["cards"][0]["cast"][0]["ref"] = key
+        f.coverage["identities"][0]["refs"] = [key]
+        f.file("cast_coverage.json", f.coverage)
+        for sample in self.cfg["pilot"]["samples"]:
+            sample["key"] = key
+        alt = self.cfg["pilot"]["samples"][1]["alternate"]
+        alt["prompt"] += "白色头绳。"
+        f.file("config.json", self.cfg)
+        queue = h.working_queue(f.args, h.episode_parts(story), f.coverage)
+        review = f.review_data
+        review["episode_reviews"][0]["body_sha256"] = episode_review_hashes(story, queue)[1]
+        review.update(storyboard_sha256=h.digest(f.story.read_bytes()), cast_sha256=h.cast_scope_hash(f.coverage, [1]))
+        f.file("review.json", review)
+        with self.assertRaisesRegex(ValueError, "COLOR_NAME_PROMPT_CONFLICT"):
+            h.freeze(f.args)
+        # Replay an old signed fixture with an actual B-plan conflict.
+        alt["prompt"] = alt["prompt"].replace("白色头绳", "红头绳")
+        f.file("config.json", self.cfg)
+        h.freeze(f.args)
+        folder = f.args.output
+        config, info = h.load(folder/h.CONFIG), h.load(folder/h.MANIFEST)
+        config.pop("color_policy")
+        info["checks"].pop("color_name_prompt")
+        old_b = config["pilot"]["samples"][1]["alternate"]
+        old_b["prompt"] = old_b["prompt"].replace("红头绳", "白色头绳")
+        def pack_old():
+            (folder/h.CONFIG).write_bytes(h.packed(config))
+            info["files"][h.CONFIG] = h.digest(h.packed(config))
+            (folder/h.MANIFEST).write_bytes(h.packed(info))
+            return h.digest(h.packed(info))
+        digest = pack_old()
+        audit = h.check_files(folder, digest)["legacy_color_audit"]
+        self.assertEqual(audit["status"], "REVIEW_REQUIRED")
+        self.assertEqual(audit["count"], 1)
+        self.assertEqual(audit["warnings"][0]["sample_id"], "first-b")
+        self.assertEqual(audit["warnings"][0]["reference"], key)
+        with self.assertRaisesRegex(ValueError, "COLOR_NAME_PROMPT_CONFLICT"):
+            h.check_files(folder, digest, for_production=True)
+        old_b["prompt"] += "印上鲜红公章。"
+        with self.assertRaisesRegex(ValueError, "PROHIBITED_RED_OR_EMBLEM_STAMP"):
+            h.check_files(folder, pack_old())
+
     def test_changed_design_reopens_review(self):
         f = self.f
         f.rows[0]["prompt"] += "内搭衬衣。"

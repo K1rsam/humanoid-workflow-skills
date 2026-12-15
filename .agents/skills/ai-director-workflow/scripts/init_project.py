@@ -162,8 +162,8 @@ def main():
     cfg={
         # Keep the original layout engine contract distinct from the suite release.
         "workflow_version":"2.27.0",
-        "humanoid_release":"2.6.0",
-        "director_version":"2.39.0",
+        "humanoid_release":"2.6.1",
+        "director_version":"2.39.1",
         "handoff_version":12,
         "strict_mode":"V2.27.0",
         "dialogue_cps":6.0,

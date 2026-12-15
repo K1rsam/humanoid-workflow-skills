@@ -1,6 +1,6 @@
-# V12 人物登记、试样与送模
+# V12 人物登记、试样与送模（遵循旧版 V2.1.6 人物审美基线）
 
-先读[精品剧选角与造型](character_aesthetics.md)和[审美参考图使用方法](character-aesthetic-library/guide.md)。为每位可单独辨认的人物设计，优先解决两位核心人物、重要配角、主要反派和同场易混淆人物。角色的选角层级、当前身体状态和剧集摄影风格分别判断。
+先读[人物审美：影视选角感＋商业短剧精致度（V2.1.6）](character_aesthetics.md)、[正式人物五视图模板](../templates/character/character_asset_prompt_template.md)与[三库视觉锚点必要性、共用与名实一致规范](../../humanoid-one-click/references/asset-economy-and-sharing.md)。人物设计默认走 **`image_aesthetic_profile=project`（剧本真源优先，真实骨相、真实年龄感、真实年代/职业衣料与自然体态）**，不默认偶像化或磨皮；对导演明确选定且核实 18–39 岁的漂亮成年女性（`figure_profile=adult_glamour_female`），采用正面弧面/胸省 + 真实 90° 侧面胸峰自然前隆回收到腰前 + 修长比例 + 端庄领口的双视角结构写法（厚冬装保厚度、孕态等优先，严禁套用于未成年/长辈/大妈/丑角）。仅对需要视觉锚点持续辨认的角色建单人五视图；一次性龙套与群演优先归入通用群演合板或随镜描述。
 
 ## 从剧本到人物板
 

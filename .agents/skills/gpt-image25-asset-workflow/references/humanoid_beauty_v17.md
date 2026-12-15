@@ -1,6 +1,8 @@
-# 精致年代偶像风 · Humanoid V2.6.0
+# 精致年代偶像风（按需可选风格，非默认）
 
-本页供选择 `image_aesthetic_profile=period_idol` 的项目使用。人物共用[精品剧选角与造型](character_aesthetics.md)标准及[V12 逐人登记](casting_v12.md)。先遵守剧本与已确认画风，保留时代、身份、经济条件和当场状态。整洁度、剪裁和配色要能经得起精品剧定妆照的近看，朴素服装也要体现做工。
+> **重要说明（已回归旧版 V2.1.6 人物基线）**：新剧人物资产**默认执行旧版 V2.1.6 [人物审美：影视选角感＋商业短剧精致度](character_aesthetics.md) 与 `image_aesthetic_profile=project`**（剧本真源优先、自然骨相、真实年龄感与贴合时代的真实衣料质感）。本页**不再作为默认风格**，仅当用户当次**明确指定**要走“精致年代偶像风（`image_aesthetic_profile=period_idol`）”时才按需启用；严禁对年代写实/现实题材擅自套用偶像风改写提示词或强加 `adult_glamour_female` 曲线公式。
+
+本页供明确选择 `image_aesthetic_profile=period_idol` 的项目按需参考。先遵守剧本与已确认画风，保留时代、身份、经济条件和当场状态。
 
 ## 一、人物面貌与妆发
 

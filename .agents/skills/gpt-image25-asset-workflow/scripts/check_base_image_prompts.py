@@ -123,6 +123,79 @@ GLAMOUR_BODY_WORDS = re.compile(
 )
 LONG_LEG_ANCHOR = re.compile(r"大长腿|修长双腿|修长美腿|修长腿|模特身材|模特比例|九头身|高挑修长|长腿|高腰线")
 DATED_WARDROBE = re.compile(r"布鞋配(?:洁)?白(?:棉)?袜|老北京布鞋|肥大直筒|宽大直筒裤|男版直筒裤|大妈开衫|灰绿碎花|粗灯芯绒|旧棉布|土色棉袄")
+# Match the named surface, not the entire picture. A white backdrop, cord or
+# collar can coexist with a red subject. Avoid classifying names by 红 alone.
+RED_SUBJECTS = (
+    (r"红(?:色的?)?(?:纸折?|绸|布|竹篾)?灯笼", r"灯笼|灯身|灯面|灯罩"),
+    (r"红(?:色的?)?(?:婚|棉|棉布|缎)?被", r"婚被|棉被|被面|被子"),
+    (r"红(?:色的?)?(?:新|旧|灯芯绒)?棉袄", r"棉袄|袄身"),
+    (r"红(?:色的?)?(?:纸|布)?(?:双喜|喜字)", r"喜字|双喜字?"),
+    (r"红(?:色的?)?(?:纸)?请[柬帖]", r"请柬|请帖"),
+    (r"红(?:色的?)?(?:纸)?(?:春联|对联)", r"春联|对联"),
+    (r"红(?:色的?)?(?:纸)?鞭炮", r"鞭炮|炮衣"),
+    (r"红(?:色的?)?头绳", r"头绳"),
+    (r"红(?:色的?)?盖头", r"盖头"),
+    (r"红(?:色的?)?(?:皮)?鸡蛋", r"鸡蛋|蛋壳"),
+    (r"红枣(?!红)", r"干枣|枣子"),
+    (r"西红柿", r"西红柿|番茄"),
+    (r"红(?:色的?)?(?:账)?纸", r"纸包|纸面|纸张|纸条|纸袋|账纸"),
+    (r"红(?:色的?)?(?:绸|布|棉布|灯芯绒)", r"绸缎|绸布|布面|布料|布包|布条|灯芯绒"),
+    (r"红皮(?:账本|本子|书)", r"封皮|书皮|皮账本"),
+    (r"红(?:色的?)?皮卡", r"皮卡|车身"),
+)
+OFF_RED = (r"(?:象牙白|米白|乳白|纯白|素白|雪白|灰白|白|暖浅灰|浅灰|暖灰|深灰|暗灰|灰|"
+           r"暖米杏|米杏|暗藕褐|藕褐|暗褐|藕荷紫?|灰紫|紫|黑|蓝|绿)色?")
+MATERIAL = r"(?:的|传统|竹篾|椭圆|素纸|宣纸|纸质|纸制|纸|斜纹|棉布|棉质|布艺|绸缎|丝绸|布|绸){0,4}"
+PAINT = r"(?:的)?(?:主体|整体|主色调?|底色|颜色|表面|外层)?(?:[:：]|改成|改为|改用|换成|采用|使用|画成|画为|设为|选用|呈现|呈|为|是|用|做成|变成)?"
+RED_BAN = re.compile(
+    r"(?:严禁|禁止|不含|没有|无|不得|不许|不要|不准|不允许|不能|不|去除|去掉|避免|避开|排除|移除|禁用)"
+    r"(?:出现|使用|保留|添加|画出|绘制)?(?:徽记|标志|徽章|标识)?(?:与|和|及|、)?"
+    r"(?:任何|所有|一切|可识别的?){0,2}(?:鲜红|正红|大红|红色?){1,3}"
+    r"(?:元素|装饰|点缀|物品|色块|颜色|色调|物件|部分|物体|出现)?(?=$|[、/与及和或！!）)])"
+)
+NEGATED_PAINT = re.compile(
+    r"(?:严禁|禁止|不得|不要|不可|不是|并非|避免|拒绝|不能|不许|勿|不|无)"
+    r"(?:再|把|将|它|其|出现|使用|采用|改为|改成|变成|变为|画成|画为|画|用|做成|选用|加|是|任何){0,3}"
+    r"(?:大?红色?的?|朱红色?的?)?$"
+)
+NOT_DETAIL = r"(?!色?(?:的)?(?:底|背景|棚底|边|流苏|绳|提手|挂钩|袖口|领口|纽扣|盘扣|刺绣|图案|花纹|字体|字样|标签))"
+
+
+def _red_rules(name, surface):
+    target = f"(?:{surface})"
+    return re.compile(name), re.compile(
+        rf"{OFF_RED}{MATERIAL}{target}|{target}{PAINT}{OFF_RED}{NOT_DETAIL}"
+        rf"|(?:严禁|禁止|不得|不要|不)(?:使用|绘制|画出?|出现|保留)红色?的?{MATERIAL}{target}"
+    )
+
+
+RED_RULES = tuple(_red_rules(*pair) for pair in RED_SUBJECTS)
+RED_SAMPLE = re.compile(
+    rf"(?:参考图|试样|样图)(?:中|的)?(?:纸面?|灯身|衣料|底色|主体|被面)?{PAINT}{OFF_RED}"
+    r"(?!色?(?:纸|棉布|素纸|宣纸|布料)?(?:背景|底|棚底|作背景|作为背景))(?=色?(?:纸|棉布|素纸|宣纸|布料|被面|$))"
+)
+RED_PROP_BODY = re.compile(rf"^(?:物件|物体|道具)?(?:主体|主色调?|通体){PAINT}{OFF_RED}{NOT_DETAIL}")
+
+
+def red_subject_conflict(reference, prompt):
+    targets = [paint for name, paint in RED_RULES if name.search(reference)]
+    if not targets:
+        return None
+    if reference.endswith("PR"):
+        targets.append(RED_PROP_BODY)
+    # Printed words are content, not instructions to recolour a depicted object.
+    for part in re.split(r"[，,。；;\r\n]", LITERAL.sub(" ", prompt)):
+        clause = re.sub(r"\s+", "", part)
+        for pattern in (RED_BAN, RED_SAMPLE, *targets):
+            for hit in pattern.finditer(clause):
+                before = clause[:hit.start()]
+                if pattern is RED_BAN and re.search(r"(?:背景|底板|底图|背板|边框|以外|之外|其余区域|其他部位)(?:中|上|里|内)?$", before):
+                    continue
+                if not NEGATED_PAINT.search(before):
+                    return hit[0]
+    return None
+
+
 DRAB_COLOR = re.compile(r"藏青|深炭灰|炭灰|军绿|橄榄绿|深棕|深咖|灰绿|深灰蓝")
 BRIGHT_ELEGANT_COLOR = re.compile(
     r"象牙白|奶油白|柔白|洁白|米白|浅樱粉|樱花粉|蜜桃|浅粉|灰粉|香槟|浅金|丁香|浅紫|藕荷|"
@@ -664,8 +737,9 @@ def classify_bundled_prop(stem: str) -> str:
     return "REVIEW"
 
 
-def check_batch(batch: object, *, allow_bundled_props: bool = False, aesthetic_profile: str = "period_idol",
-                current_casting: bool = True, check_dependencies: bool = True) -> dict:
+def check_batch(batch: object, *, allow_bundled_props: bool = False, aesthetic_profile: str = "project",
+                current_casting: bool = True, check_dependencies: bool = True,
+                legacy_color_audit: bool = False) -> dict:
     if aesthetic_profile not in {"period_idol", "project"}:
         raise ValueError("Unknown image aesthetic profile")
     if not isinstance(batch, list) or not batch:
@@ -709,6 +783,13 @@ def check_batch(batch: object, *, allow_bundled_props: bool = False, aesthetic_p
                     "detail": f"提示词正向要求了违禁红章/敏感徽记：{em[0]}（须改用蓝灰/暗墨中性章或无章）",
                 })
                 break
+
+        if conflict := red_subject_conflict(reference, prompt):
+            # Only the verifier of pre-policy packets may request a read-only warning.
+            (warnings if legacy_color_audit else issues).append({
+                "row": row_number, "reference": reference, "code": "COLOR_NAME_PROMPT_CONFLICT",
+                "detail": f"“{reference}”要求红色，提示词中的“{conflict}”与主体颜色冲突。请核对主体、背景和排除项。",
+            })
 
         if aesthetic_profile == "period_idol":
             downgrade = CH_DOWNGRADE if reference.endswith("CH") else SC_DOWNGRADE if reference.endswith("SC") else PR_DOWNGRADE
@@ -904,8 +985,8 @@ def main() -> int:
     parser.add_argument("--cast", type=Path, help="默认优先读取批次同目录的 cast_coverage.json")
     parser.add_argument("--registry", type=Path, help="未冻结的导演工作区可指定资产登记以解析真实母版与选角")
     parser.add_argument("--allow-bundled-props", action="store_true", help="Downgrade bundled prop check to warning (legacy audits only)")
-    parser.add_argument("--aesthetic-profile", choices=("period_idol", "project"), default="period_idol",
-                        help="Use project for a different locked visual style; technical checks apply to both")
+    parser.add_argument("--aesthetic-profile", choices=("period_idol", "project"), default="project",
+                        help="Default project follows V2.1.6 script-faithful aesthetics; pass period_idol only when explicitly chosen")
     args = parser.parse_args()
     try:
         if args.asset_plan:

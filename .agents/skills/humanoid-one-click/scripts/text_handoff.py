@@ -41,6 +41,7 @@ IDENTITY_SCHEMA = "humanoid-text-handoff/v10"
 ROUTING_SCHEMA = "humanoid-text-handoff/v11"
 SCHEMA = "humanoid-text-handoff/v12"
 ISSUE_SCHEMA = SCHEMA
+COLOR_POLICY = "name-prompt/v1"
 ROUTING_SCHEMAS = (ROUTING_SCHEMA, SCHEMA)
 IDENTITY_SCHEMAS = (IDENTITY_SCHEMA, *ROUTING_SCHEMAS)
 CUT_REVIEW_SCHEMAS = (CUT_REVIEW_SCHEMA, *IDENTITY_SCHEMAS)
@@ -62,7 +63,7 @@ PRODUCTION_OPTIONS = (
     "image_route", "image_aesthetic_profile", "aesthetic_direction", "reference_purpose",
     "reuse_scope", "reference_assets", "image_settings", "effective_card_cap", "source_sha256",
     "director_container_ceiling_seconds", "episodes", "dialogue_cps", "dialogue_cps_range", "featured_casting",
-    "handoff_version", "pilot", "no_lead_reason",
+    "handoff_version", "pilot", "no_lead_reason", "color_policy",
 )
 QUEUE_FIELDS = ("state_reason", "bundle_ok", "bundle_reason", "asset_kind", "board_layout", "age_stage", "story_character_id",
                 "sub_type", "identity_id", "originalName", "role_tier", "reference_assets", "design_constraints", "review_focus")
@@ -250,21 +251,23 @@ def issue_config(director, choices, source_hash, parts):
     config = lock_config(director, choices, source_hash, parts)
     if ISSUE_SCHEMA == SCHEMA:
         require(config.get("handoff_version", 12) == 12, "新版冻结须按 V12 升级工作稿。已有包直接 verify。")
+        require(config.get("color_policy", COLOR_POLICY) == COLOR_POLICY, "新签文字包不得关闭名实色彩核对")
         config["handoff_version"] = 12
+        config["color_policy"] = COLOR_POLICY
     return config
 
 
-def validate_production(config, queue, cast):
+def validate_production(config, queue, cast, *, legacy_color_warnings=None):
     """The alternative is also a production request, even if A is eventually chosen."""
     from casting_pilot import validate_plan, alternate_queue
     from featured_casting import validate_casting_v12
     require(config.get("handoff_version") == 12, "V12 缺少版本标识")
     validate_casting_v12(config, queue, cast)
-    validate_plan(queue, config)
+    validate_plan(queue, config, legacy_color_warnings=legacy_color_warnings)
     if (config.get("pilot") or {}).get("samples"):
         alternate = alternate_queue(queue, config)
         check_external_refs(config, alternate)
-        check_prompt_batch(alternate, config)
+        check_prompt_batch(alternate, config, legacy_color_warnings=legacy_color_warnings)
         validate_casting_v12(config, alternate, cast)
 
 
@@ -389,7 +392,7 @@ def describe(queue):
     return assets, "\n".join(prompts_md).encode(), "\n".join(index).encode()
 
 
-def check_prompt_batch(queue, config, *, current_casting=True, check_dependencies=True):
+def check_prompt_batch(queue, config, *, current_casting=True, check_dependencies=True, legacy_color_warnings=None):
     for row in queue:
         ref = row["reference"]
         if not ref.endswith("CH") or not prompts.is_single_character(
@@ -398,10 +401,13 @@ def check_prompt_batch(queue, config, *, current_casting=True, check_dependencie
         require(row.get("age") not in (None, "") or row.get("age_stage"),
                 f"{ref} 缺当前状态的年龄或年龄阶段。查导演登记；原稿未明确可显式登记 age_stage=unknown。")
     report = prompts.check_batch(queue, aesthetic_profile=config["image_aesthetic_profile"],
-                                 current_casting=current_casting, check_dependencies=check_dependencies)
+                                 current_casting=current_casting, check_dependencies=check_dependencies,
+                                 legacy_color_audit=legacy_color_warnings is not None)
     if report["status"] != "PASS":
         raise ValueError("生图提示词待定向返修，按行更新导演登记与送模稿后复检：" +
                          json.dumps(report["issues"], ensure_ascii=False))
+    if legacy_color_warnings is not None:
+        legacy_color_warnings.extend(w for w in report["warnings"] if w["code"] == "COLOR_NAME_PROMPT_CONFLICT")
     if check_dependencies and config.get("asset_medium"):
         from image_craft import compile_prompt, is_panel
         settings = config.get("image_settings") or {}
@@ -429,7 +435,7 @@ def scene_order_receipt(witness, status):
             "unnumbered_episodes": [row["episode"] for row in rows if not row["scenes"]]}
 
 
-def check_files(folder, expected_hash=None, *, allow_legacy=False, original=None):
+def check_files(folder, expected_hash=None, *, allow_legacy=False, original=None, for_production=False):
     # Only follow the fixed package layout. The receiving computer never opens paths from project metadata.
     manifest = folder / MANIFEST
     require(folder.resolve()==folder.absolute() and not manifest.is_symlink(), "交接包根目录或清单不能重定向")
@@ -460,6 +466,13 @@ def check_files(folder, expected_hash=None, *, allow_legacy=False, original=None
         require(digest((folder/path).read_bytes())==sha, f"文件校验失败 {path}")
     queue=load(folder/QUEUE)
     config=load(folder/CONFIG)
+    # Only a read of an older, hash-checked package can report colour conflicts as warnings.
+    # Drafts, fresh issuance and production rechecks always use the current blocking policy.
+    has_policy = "color_policy" in config
+    require(has_policy == ("color_name_prompt" in info["checks"]) and
+            (not has_policy or (info["schema"] == SCHEMA and config["color_policy"] == COLOR_POLICY)),
+            "色彩核对策略与文字包签发记录不符")
+    color_warnings = None if has_policy or for_production else []
     src=info["source"]
     require(isinstance(src["name"], str) and PureWindowsPath(src["name"]).name==src["name"] and
             SHA.fullmatch(src["sha256"]) and config["source_sha256"]==src["sha256"], "剧本指纹不符")
@@ -519,7 +532,7 @@ def check_files(folder, expected_hash=None, *, allow_legacy=False, original=None
         checks["source_asset_bindings"] = "PASS"
     if not (legacy or needs_design):
         check_prompt_batch(checked_queue, config, current_casting=info["schema"] in FEATURED_SCHEMAS,
-                           check_dependencies=info["schema"] in ROUTING_SCHEMAS)
+                           check_dependencies=info["schema"] in ROUTING_SCHEMAS, legacy_color_warnings=color_warnings)
     if info["schema"] in SHOT_SCHEMAS:
         checks["asset_plan_review"] = "PASS"
         require(isinstance(info.get("asset_plan_review"), list), "缺资产预审记录")
@@ -531,8 +544,10 @@ def check_files(folder, expected_hash=None, *, allow_legacy=False, original=None
                                                    v240=(info["schema"] in IDENTITY_SCHEMAS), v260=info["schema"] == SCHEMA)
             prompts.validate_asset_plan_review(asset_plan, info["asset_plan_review"])
     if info["schema"] == SCHEMA:
-        validate_production(config, checked_queue, cast)
+        validate_production(config, checked_queue, cast, legacy_color_warnings=color_warnings)
         checks.update(casting_design="PASS", pilot_plan="PASS", episode_reviews="PASS")
+        if has_policy:
+            checks["color_name_prompt"] = "PASS"
     else:
         require(config.get("handoff_version") != 12 and "pilot" not in config, "V12 工作稿不能降级接续")
     require(info["checks"] == checks,
@@ -541,6 +556,15 @@ def check_files(folder, expected_hash=None, *, allow_legacy=False, original=None
     receipt = {"schema":info["schema"],"state":state,"image_status":"PENDING","sha256":digest(raw),
             "episodes":len(parts),"base_assets":len(queue),"batch":QUEUE,"config":CONFIG,
             "source_scene_order":scene_review}
+    if color_warnings:
+        # The B-plan replay also inspects unchanged base rows. Keep one finding per key and cause.
+        unique = {}
+        for warning in color_warnings:
+            unique.setdefault((warning["reference"], warning["detail"]), warning)
+        receipt["legacy_color_audit"] = {
+            "status": "REVIEW_REQUIRED", "count": len(unique), "warnings": list(unique.values()),
+            "reason": "旧包签发时未登记名实色彩核对。验签仅确认历史记录，送模及正式采用前须复核并修正冲突。",
+        }
     if info["schema"] in CUT_REVIEW_SCHEMAS:
         receipt["batch_cut_review"] = {"verified_batches": len(reviews), "roles": "DECLARED_SEPARATE",
                                        "source": "VERIFIED_FROM_ORIGINAL" if original is not None else "CHECKED_AT_FREEZE"}
@@ -671,7 +695,8 @@ def build(args, folder):
           "checks":{"director":"PASS","prompts":"PASS","independent_review":"PASS","cast_coverage":"PASS","character_design":"PASS","source_asset_bindings":"PASS","asset_plan_review":"PASS"},"reviews":reviews,
           "source_scene_order":witness, "asset_plan_review":asset_choices, "assets":assets, "files":{name:digest(data) for name,data in payload.items()}}
     if ISSUE_SCHEMA == SCHEMA:
-        info["checks"].update(casting_design="PASS", pilot_plan="PASS", episode_reviews="PASS")
+        info["checks"].update(casting_design="PASS", pilot_plan="PASS", episode_reviews="PASS",
+                              color_name_prompt="PASS")
     (folder/MANIFEST).write_bytes(packed(info))
     return check_files(folder)
 

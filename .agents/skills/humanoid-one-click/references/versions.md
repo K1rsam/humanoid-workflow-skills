@@ -1,6 +1,16 @@
 # 版本记录
 
-本次公开安装包包含 490 个文件。[下载全量 SHA-256 清单](https://github.com/K1rsam/humanoid-workflow-skills/releases/download/v2.6.0/humanoid-skills-v2.6.0.sha256)。含本机参考原图的安装包使用随包提供的独立清单。
+本次公开安装包包含 491 个文件。[下载全量 SHA-256 清单](https://github.com/K1rsam/humanoid-workflow-skills/releases/download/v2.6.1/humanoid-skills-v2.6.1.sha256)。含本机参考原图的安装包使用随包提供的独立清单。
+
+## 2.6.1 项目版
+
+导演 2.39.1、生图 2.12.1，文字交接沿用 V12。新剧默认采用 `project` 人物审美，按视觉连续性和特写需求精简三库。保留双方案选样、用户确认与原出图路线。长剧开工时提出分季建议。
+
+- 按主体识别红色物件改白、改灰和整体禁红的冲突。保留白色背景、不同色配件以及对特定徽记的排除要求。实际成图仍需查看原图。
+- 新签发和实际送模执行色彩检查。旧签包可按原合同验读，冲突随验签回执提示。正式采用前逐项处理。
+- 刷新包含隐藏阶段的导演内部校验清单。项目版全量文件指纹见 [V2.6.1 公开版 SHA-256 清单](https://github.com/K1rsam/humanoid-workflow-skills/releases/download/v2.6.1/humanoid-skills-v2.6.1.sha256)。
+
+[新剧制作](production-v12.md) · [三库共用](asset-economy-and-sharing.md) · [文字冻结与接续](text-handoff.md)
 
 ## 2.6.0 项目版 · 2026-12-12
 

@@ -16,7 +16,8 @@ from validate_records import RecordError, verify_file
 class ContractTests(unittest.TestCase):
     def test_project_fidelity_does_not_weaken_technical_checks(self):
         row = {"reference": "马春梅默认状态CH", "prompt": "马尾、粗布衣，职业晒黑。五视图，头部与下巴不入画，自锁骨裁切。"}
-        self.assertEqual("FAIL", check_batch([row])["status"])
+        self.assertEqual("PASS", check_batch([row])["status"])
+        self.assertEqual("FAIL", check_batch([row], aesthetic_profile="period_idol")["status"])
         self.assertEqual("PASS", check_batch([row], aesthetic_profile="project")["status"])
         row["prompt"] = "马尾，粗布衣，五视图，全身。"
         self.assertIn("FIVE_VIEW_HEADLESS_CROP_MISSING", [i["code"] for i in check_batch([row], aesthetic_profile="project")["issues"]])

@@ -241,7 +241,8 @@ def check_frozen_cast_inputs(source_path: Path, source_bytes: bytes, cast: CastI
     actual_sha = transaction.digest(raw)
     if expected_sha is not None and expected_sha != actual_sha:
         raise ValueError("最终导出的文字包与采用的文字回执 SHA-256 不符")
-    receipt = handoff.check_files(folder, actual_sha, original=cast.original if info["schema"] in handoff.CUT_REVIEW_SCHEMAS else None)
+    receipt = handoff.check_files(folder, actual_sha, for_production=True,
+                                  original=cast.original if info["schema"] in handoff.CUT_REVIEW_SCHEMAS else None)
     if (info["files"].get(handoff.MD) != transaction.digest(source_bytes)
             or info["source"]["sha256"] != cast.source_sha256
             or info["files"].get(handoff.CAST) != cast.ledger_sha256

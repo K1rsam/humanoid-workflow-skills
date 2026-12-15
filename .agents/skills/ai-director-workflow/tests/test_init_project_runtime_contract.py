@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -14,6 +15,20 @@ SCRIPT = ROOT / "scripts/init_project.py"
 
 
 class InitProjectRuntimeContractTests(unittest.TestCase):
+    def test_director_manifest_covers_entry_and_all_stages(self):
+        lines = (ROOT / "SHA256SUMS.txt").read_text(encoding="utf-8-sig").splitlines()
+        checks = {path: h for h, path in (line.split("  ", 1) for line in lines)}
+        self.assertEqual(len(lines), len(checks))
+        self.assertIn("SKILL.md", checks)
+        stages = {p.relative_to(ROOT).as_posix() for p in (ROOT / ".agents/skills").glob("*/SKILL.md")}
+        self.assertTrue(stages)
+        self.assertLessEqual(stages, checks.keys())
+        for name, expected in checks.items():
+            with self.subTest(file=name):
+                path = (ROOT / name).resolve()
+                self.assertTrue(path.is_relative_to(ROOT))
+                self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), expected)
+
     def test_new_current_project_forces_runtime_feasibility(self):
         with tempfile.TemporaryDirectory() as td:
             workspace = Path(td)
@@ -42,8 +57,8 @@ class InitProjectRuntimeContractTests(unittest.TestCase):
             )
             self.assertTrue(config["runtime_feasibility_required"])
             self.assertEqual("2.27.0", config["workflow_version"])
-            self.assertEqual("2.6.0", config["humanoid_release"])
-            self.assertEqual("2.39.0", config["director_version"])
+            self.assertEqual("2.6.1", config["humanoid_release"])
+            self.assertEqual("2.39.1", config["director_version"])
             self.assertEqual(12, config["handoff_version"])
             self.assertEqual(6.0, config["dialogue_cps"])
             self.assertEqual([5.2, 6.4], config["dialogue_cps_range"])

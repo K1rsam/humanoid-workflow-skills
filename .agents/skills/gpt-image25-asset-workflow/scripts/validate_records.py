@@ -927,7 +927,7 @@ def check_package_cast(manifest, folder, *, require_approved, manifest_base=None
     sys.path.insert(0, str(scripts))
     import text_handoff
     folder = folder.absolute()
-    receipt = text_handoff.check_files(folder)
+    receipt = text_handoff.check_files(folder, for_production=True)
     coverage = folder / 'state' / 'cast_coverage.json'
     require(coverage.is_file(), '此文字包缺逐镜出镜身份；先回原剧本补录并重新冻结')
     strict = receipt['schema'] == 'humanoid-text-handoff/v12'

@@ -55,7 +55,7 @@ def alternate_queue(queue, config):
     return _apply(queue, samples(config).values())
 
 
-def validate_plan(queue, config):
+def validate_plan(queue, config, *, legacy_color_warnings=None):
     rows = unique_rows(queue, "reference", "导演队列")
     single = {k: row for k, row in rows.items() if _single(row)}
     items = samples(config)
@@ -104,8 +104,12 @@ def validate_plan(queue, config):
             require(changed["casting_design"].get("reference_studies") is not None, f"{ref} 缺参考研读")
             prompt = compile_prompt(changed, medium=config["asset_medium"])
             result = check_batch([{**changed, "prompt": prompt}], check_dependencies=False,
-                                 aesthetic_profile=config.get("image_aesthetic_profile", "project"))
+                                 aesthetic_profile=config.get("image_aesthetic_profile", "project"),
+                                 legacy_color_audit=legacy_color_warnings is not None)
             require(result["status"] == "PASS", f"{ref} B 方案问题 {result['issues'][:3]}")
+            if legacy_color_warnings is not None:
+                legacy_color_warnings.extend(dict(w, sample_id=item["id"]) for w in result["warnings"]
+                                             if w["code"] == "COLOR_NAME_PROMPT_CONFLICT")
         before, after = row["casting_design"], item["alternate"]["casting_design"]
         continuation = item.get("continuation", False)
         require(isinstance(continuation, bool), "continuation 须为布尔值")

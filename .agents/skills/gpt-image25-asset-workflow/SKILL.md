@@ -2,15 +2,15 @@
 name: gpt-image25-asset-workflow
 description: 接收本机或外机已锁定的导演文字包，按已确认风格和路线复用、生成、实审与返修引用图片。也响应独立“调用剧本生图”、单资产制作或修图。适用仿真人、2D 和 3D。人物默认 OpenAI 官方，场景、道具及系统面板默认即梦，站位图按需启用。
 metadata:
-  version: 2.12.0
-  humanoid_release: "2.6.0"
+  version: 2.12.1
+  humanoid_release: "2.6.1"
 ---
 
-# GPT_IMAGE25_ASSET_WORKFLOW V2.12.0
+# GPT_IMAGE25_ASSET_WORKFLOW V2.12.1
 
 ## Humanoid 项目出图
 
-V2.6.0 新剧默认[精品剧选角与造型](references/casting_v12.md)，独立制图也在配置中设置 handoff_version=12。先[估算与选样](references/casting-pilot.md)，再按[五项实图审查](references/visual-review-v12.md)核验身份母图、同场辨识及同人变化。新剧首批 6–10 张两位核心演员各给 A/B，用户集中选定一次后扩批。文字委托不生成图片。续季锁定已审身份。按[制作与验收](../humanoid-one-click/references/production-v12.md)留存有效回执。
+人物资产全面回归**旧版 V2.1.6 方案**（见[人物审美：影视选角感＋商业短剧精致度](references/character_aesthetics.md)、[五视图模板](templates/character/character_asset_prompt_template.md)、[服装引擎](modules/08_costume_engine.md)、[群演合板引擎](modules/09_extra_cast_engine.md)与[实图验收](modules/17_quality_gate.md)）：默认使用 `image_aesthetic_profile=project`（剧本真源优先、自然骨相、真实年龄感、真实年代/职业衣料质感、柔和中性棚光与标准 16:9 横版五视图），**不再默认套用 `period_idol` 偶像化/磨皮/年轻化**；同时**吸收保留原版对导演明确选定的 18–39 岁漂亮成年女性（`adult_glamour_female`）的自然丰满胸型与修长体态双视角结构写法**（正面弧面/胸省 + 90° 侧面胸峰前隆回收到腰前，端庄不露沟，严禁套用于未成年/长辈/大妈/丑角及孕态）。三库建库与接续同步执行[三库视觉锚点必要性、共用与名实一致规范](../humanoid-one-click/references/asset-economy-and-sharing.md)，不按集数定机械配额，一切以是否需要固定视觉锚点为准，严守名实色彩一致（正常红灯笼/红棉袄等必须如实画红，只禁政治敏感徽记）。先[估算与选样](references/casting-pilot.md)，用户集中选定一次后扩批；文字委托不生成图片；续季锁定已审身份。按[制作与验收](../humanoid-one-click/references/production-v12.md)留存有效回执。
 
 独立调用生图时，如同级安装了有更新检查的 [一键工作流](../humanoid-one-click/SKILL.md#开工前检查-github-版本)，在项目接入前执行该检查，并按返回的 `skills_root` 读取当次生图入口、参考和脚本。一键流程内沿用其已选版本。
 
@@ -18,13 +18,13 @@ V2.6.0 新剧默认[精品剧选角与造型](references/casting_v12.md)，独�
 
 公开包随附参考图的文字观察和版式规则。实际用图时，先查当前技能目录。收到更新回执时，也从 `local_skills_root/gpt-image25-asset-workflow` 下的同一相对路径找本机原图。可选原图缺失时，按本剧已确认视觉资料和文字规范继续生产，按实际实图证据记录对照结果。
 
-角色、基础场景与独立道具在发给模型前，按 [生图入队前](../humanoid-one-click/references/image-rules.md#生图入队前) 编制提示词并用 [批次检查脚本](scripts/check_base_image_prompts.py) 全三库核对实际提交文本（自动拦截剧情原文/动作泄漏、模板空壳占位词、单人五视图左右写反及漏写左两栏无头裁切、**所有独立手持/不同人双物道具捆绑**、正向要求违禁红章/敏感国徽五角星章、正向要求低胸露沟暴露、以及对儿童/年长/乡村大妈/农村丑角误写性感曲线词；并核对导演明确选定且本人年龄已确认的造型、逐态衣橱与实际送模提示词）。独立调用、接续外机三库和返修同样使用本规则。
+角色、基础场景与独立道具在发给模型前，按 [生图入队前](../humanoid-one-click/references/image-rules.md#生图入队前) 编制提示词并用 [批次检查脚本](scripts/check_base_image_prompts.py) 全三库核对实际提交文本（自动拦截剧情原文/动作泄漏、模板空壳占位词、单人五视图左右写反及漏写左两栏无头裁切、**所有独立手持/不同人双物道具捆绑**、正向要求违禁红章/敏感国徽五角星章、**正常民俗红色物件被改白/改灰/追加排红词的 `COLOR_NAME_PROMPT_CONFLICT` 图文矛盾**、正向要求低胸露沟暴露、以及对儿童/年长/乡村大妈/农村丑角误写性感曲线词）。独立调用、接续外机三库和返修同样使用本规则。
 
 人物选角、旧图复用与实图验收读[首集选角与女主亮相](references/character_aesthetics.md#首集选角与女主亮相)。接手已审文字包时，沿用每个角色自己的五官、气质和首次亮相造型；多位重点人物同场，用已有候选并看。
 
 从 V6 起，接入时先核验角色本人的原文线索和拍得到的器物替代方案，再按已签身份和依赖复用或补图。问到他人的年龄、职业或客户群不能作为本人的年龄证据。实审时看固定构件在 SC 上是否有正确位置和操作状态，重点演员同场是否可辨、换装后是否仍像本人。图片实际拍不清时按原场退回对应项。V7 把预审选角与三库逐状态对照。既有文字包按签发版本接续。
 
-接收人物任务时按本人当前状态核对 `story_character_id`、`identity_id`、`age` / `age_stage`。仅当导演带入 `figure_profile=adult_glamour_female` 和该状态的 `figure_profile_reason`，并符合已定年龄范围，才使用对应造型。将本人当前年龄或已确认范围写进实际送模正文，每个换装状态均保留。这项选角适用于仿真人生活写实和精致年代偶像风。为该档人物写出符合剧情年代、职业、生活条件与当下场合的偏新潮穿搭。按[五视图模板](templates/character/character_asset_prompt_template.md)分别写修长比例与自然丰满的胸型，按[实图检查](modules/17_quality_gate.md#实图检查)逐项验收该角色的代表母版，通过且获准采用后，换装在真正的生成实参中引用该人已审的完整体态母版，正脸与侧脸参考可另加。提交前核对[实际送模批次](../humanoid-one-click/references/image-rules.md#生图入队前)。年龄不清或未选定的人按本人的自然体态设计。明确选型与年龄冲突时回查原稿，先纠正导演台账和实际提示词再复核。
+接收人物任务时按本人当前状态核对 `story_character_id`、`identity_id`、`age` / `age_stage` 与剧本真实身份、年龄和职业。默认采用旧版 V2.1.6 [人物审美](references/character_aesthetics.md)与[五视图模板](templates/character/character_asset_prompt_template.md)：单人五视图（16:9 浅暖灰/纯白无影棚底、左 1/左 2 自锁骨上方无头裁切、左 3 完整背面留足头顶净空、右上正脸/右下 45° 侧脸）、婴幼儿安全仰躺襁褓五视图、群演 6–8 人一字排开合板（明确人数小组锁死人数）、动物完整参考板。对导演明确选定且核实成年（18–39 岁）的漂亮女性（`figure_profile=adult_glamour_female`、`figure_profile_reason`、送模正文含本人当前年龄），按模板落盘正面衣片弧面/胸省容量 + 真实 90° 侧面胸峰自然前隆并随下缘回收到腰前 + 修长比例 + 端庄封闭领口，先按[实图检查](modules/17_quality_gate.md#实图检查)验过代表母版后再做单跳星型换装（厚冬装保真实厚度并对照薄衣母版，孕态等剧情身体状态优先）。同人同龄换装采用单跳星型 `depends_on` 直连本人已审根母版，通过 `images/edits` 或原像素锁脸确保零变脸、清除母版旧领口/旧袖口残留。提交前核对[实际送模批次](../humanoid-one-click/references/image-rules.md#生图入队前)，默认以 `--aesthetic-profile project` 运行校验。
 
 用 `wardrobe_occasion` 并排检查同人造型。每个 `wardrobe_signature` 在送模正文中明确款式、版型、面料和色块。剧情要求同套时用 `wardrobe_continuity_reason` 说明。对同人同龄的不同状态，优先从唯一权威母版直接派生。所有 `depends_on` 由[统一出图路线](references/image-routing.md)按已采用文件逐个验签，再将实图传入模型。裁脸图只作补充。衍生图达 10 张时，先试 2–3 张，复核实际图生图回执和母子对照后扩批。
 
@@ -246,7 +246,7 @@ V2.6.0 新剧默认[精品剧选角与造型](references/casting_v12.md)，独�
 - 玻璃、皮革、织物、漆面、陶瓷等写明真实表面特性、新旧程度、反光特性。
 
 ### 6.2 使用痕迹
-- 真人/仿真人现实题材：Humanoid 默认按 [精致年代偶像风](references/humanoid_beauty_v17.md) 置景，整洁、明亮、陈设有序，“旧”写成用旧但保养好的温润包浆；只在剧本明确写破败、脏乱时做对应状态。
+- 真人或仿真人现实题材按剧本年代、使用频率、维护条件及已定风格置景。明确选定[精致年代偶像风](references/humanoid_beauty_v17.md)时，采用该方向的材质与陈设规则。
 - 豪宅、酒店、医院、实验室等高维护空间更整洁，只保留合理痕迹。
 - 禁止为了“真实”统一做脏、做旧。
 
